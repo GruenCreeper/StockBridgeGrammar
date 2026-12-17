@@ -8,6 +8,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../StockBridgeGrammar/Core/StockInventory.cs" Link="StockInventory.cs" />
+    <Compile Include="../../StockBridgeGrammar/Core/StockCutPlanner.cs" Link="StockCutPlanner.cs" />
     <Compile Include="../../StockBridgeGrammar/Core/JsonIO.cs" Link="JsonIO.cs" />
     <Compile Include="../../StockBridgeGrammar/Core/Assigner.cs" Link="Assigner.cs" />
     <Compile Include="../../StockBridgeGrammar/Models/*.cs" Link="Models/%(Filename)%(Extension)" />

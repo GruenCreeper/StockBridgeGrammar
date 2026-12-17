@@ -115,9 +115,10 @@ namespace StockBridgeGrammar.Components
             foreach (var a in asn.Assignments)
             {
                 rows.Add(string.Format(
-                    "{0,-10} {1,-14} mem={2:F2}m stock={3:F2}m waste={4:F2}m status={5}",
+                    "{0,-10} {1,-14} mem={2:F2}m stock={3:F2}m parent remainder={4:F2}m status={5} cut=[{6:F3},{7:F3}]m",
                     a.MemberId, a.AssignedStockPieceId ?? "—",
-                    a.MemberLength, a.StockLength, a.Waste, a.Status));
+                    a.MemberLength, a.StockLength, a.Waste, a.Status,
+                    a.AssignedStockStart ?? 0, (a.AssignedStockStart ?? 0) + a.MemberLength));
             }
 
             int assignedCount = asn.Assignments.Count(x => x.Status == "ok");
@@ -125,6 +126,7 @@ namespace StockBridgeGrammar.Components
             {
                 $"members:        {graph.Members.Count}",
                 $"assigned:       {assignedCount}",
+                $"source pieces:  {asn.Assignments.Where(a => a.AssignedStockPieceId != null).Select(a => a.AssignedStockPieceId).Distinct().Count()}",
                 $"unresolved:     {asn.UnresolvedIds.Count}",
                 $"stock fit rate: {asn.StockFitRate:P0}",
                 $"material usage: {asn.MaterialUsageRate:P0}",

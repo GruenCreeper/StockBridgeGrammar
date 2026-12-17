@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using Grasshopper.Kernel;
+using StockBridgeGrammar.Core;
 using StockBridgeGrammar.Utils;
 
 namespace StockBridgeGrammar.Components
@@ -33,7 +34,7 @@ namespace StockBridgeGrammar.Components
         {
             p.AddTextParameter("Rule IDs",        "ID",  "Rule id string (copy into Apply Grammar Rule).",   GH_ParamAccess.list);
             p.AddTextParameter("Rule Names",      "N",   "Human-readable rule name.",                          GH_ParamAccess.list);
-            p.AddTextParameter("Rule Targets",    "T",   "What target type the rule acts on (member / bay / node).", GH_ParamAccess.list);
+            p.AddTextParameter("Rule Targets",    "T",   "Required EdgeID or NodeIDs for the rule.", GH_ParamAccess.list);
             p.AddTextParameter("Rule Descriptions","D",  "One-line description.",                              GH_ParamAccess.list);
             p.AddTextParameter("Example Params",  "P",   "Ready-to-paste default Params JSON per rule.",       GH_ParamAccess.list);
             p.AddTextParameter("Summary",         "S",   "Single multi-line panel summary for quick reference.", GH_ParamAccess.item);
@@ -96,7 +97,7 @@ namespace StockBridgeGrammar.Components
                     Id     = "removeRedundantMember",
                     Name   = "Remove Redundant Member",
                     Target = "member",
-                    Desc   = "Remove the member only if BOTH endpoints stay connected (degree ≥ 2 each afterwards); otherwise refused as structural.",
+                    Desc   = "Remove the member only if BOTH endpoints retain degree ≥ 2; otherwise the connectivity condition is not met. This degree check does not establish structural redundancy or stability.",
                     Params = "{}",
                 },
                 new RuleDoc {
@@ -121,17 +122,17 @@ namespace StockBridgeGrammar.Components
                     Params = "{}",
                 },
                 new RuleDoc {
-                    Id     = "addNodeToStock",
-                    Name   = "Add Spatial Node to Stock",
-                    Target = "3 Position anchors / 3 node ids / member region; separate Target Point guides placement",
-                    Desc   = "Connect a new node to THREE distinct non-collinear anchors using three available physical stock pieces at their original lengths. Solve the three sphere intersections and choose the non-coplanar solution nearest Target Point. Reserve recorded stock allocations, reject insufficient stock, collisions and heights below minHeight. No planar or cut-to-fit fallback. Position supplies anchors; Target Point supplies the approximate desired location.",
-                    Params = "{\"degree\":3,\"minHeight\":0.01}",
+                    Id     = "Addnode",
+                    Name   = "Addnode",
+                    Target = "three anchor NodeIDs; P guides placement",
+                    Desc   = "Connect a new node to THREE distinct non-collinear NodeIDs using three continuous, non-overlapping cuts; cuts may share a physical stock piece. Search within Radius while respecting minHeight. With explicit support restraints, compare stress/buckling checks and total axial strain energy first; then compare stock use, offcut reuse and distance to P. Without restraints, compare stock use and offcut reuse before distance. Advanced allowCutting=false uses three distinct full-length pieces and sphere intersections.",
+                    Params = "{\"degree\":3,\"minHeight\":0.01,\"allowCutting\":true}",
                 },
                 new RuleDoc {
                     Id     = "removeNode",
                     Name   = "Remove Node (inverse of Add Node)",
                     Target = "node id",
-                    Desc   = "Delete a node and every member incident to it (inverse of addNodeToStock). Supports are never removed. Analyse the resulting structure independently; topology counts do not detect mechanisms or establish stability.",
+                    Desc   = "Delete a node and every member incident to it (inverse of Addnode). Supports are never removed. Analyse the resulting structure independently; topology counts do not detect mechanisms or establish stability.",
                     Params = "{}",
                 },
                 new RuleDoc {
@@ -156,17 +157,17 @@ namespace StockBridgeGrammar.Components
                     Params = "{}",
                 },
                 new RuleDoc {
-                    Id     = "splitEdgeToPoint",
-                    Name   = "Split Edge to Point (R1 forward)",
-                    Target = "\"edge,P1,P2\" or edge id + params to=[P1,P2]",
+                    Id     = "Splitedge",
+                    Name   = "Splitedge",
+                    Target = "EdgeID to split, NodeIDs to connect, P for the desired fold point",
                     Desc   = "Split edge A–B, fold the two halves according to stock fit, and brace the fold point to chosen points. Two existing brace nodes give Δn+1, Δm+3; one gives Δn+1, Δm+2. These are topology counts, not rigidity or stability guarantees. Removes A–B, adds A–V, V–B and the braces. Inverse = dissolveNodeToDiagonal.",
                     Params = "{\"to\": [\"P1\", \"P2\"]}",
                 },
                 new RuleDoc {
                     Id     = "relocateMember",
                     Name   = "Relocate Member",
-                    Target = "\"M,Pa,Pb\" (member to move + 2 new endpoints)",
-                    Desc   = "Move a bar: remove the target member and add a new one between two chosen endpoints (Δm=0, pure repositioning). Endpoints = node ids in Target, or Rhino points on Pt (isolated point → new support node). Its own inverse. Stock-fits the new bar.",
+                    Target = "one EdgeID and two destination NodeIDs",
+                    Desc   = "Move a bar: supply one EdgeID and two destination NodeIDs. Replace the member between those nodes (Δm=0) and check stock fit. Advanced Params may supply endpoint coordinates through points; P is reserved for Addnode and Splitedge.",
                     Params = "{}",
                 },
                 new RuleDoc {
@@ -184,7 +185,7 @@ namespace StockBridgeGrammar.Components
             var descs  = new List<string>();
             var prms   = new List<string>();
             var summary = new System.Text.StringBuilder();
-            summary.AppendLine("Supported rule ids (paste into Apply Grammar Rule → Rule ID):");
+            summary.AppendLine("Supported rule ids (paste into Apply Grammar Rule → Rule):");
             summary.AppendLine();
             foreach (var r in rules)
             {

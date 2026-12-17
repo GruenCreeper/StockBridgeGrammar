@@ -69,8 +69,21 @@ internal static class Program
     private static void Run()
     {
         GH_Document.EnableSolutions = true;
+        OffcutSectionChecks.Run();
+        MaxwellCountChecks.Run();
+        SplitLoadChecks.Run();
+        AverageLoadSwitchChecks.Run();
+        ExternalLoadInputChecks.Run();
+        ApplyOptionalInputChecks.Run();
+        BuilderCompactChecks.Run();
+        RecognizeCompactChecks.Run();
+        RecognitionAnalysisChecks.Run();
+        ApplyWorkflowChecks.Run();
+        CutWorkflowChecks.Run();
+        DiagramChecks.Run();
         SectionLimitChecks.Run();
         TargetPickerChecks.Run();
+        StockPreviewChecks.Run();
         foreach (bool branches in new[] { false, true })
         foreach (bool arrays in new[] { false, true })
         {
@@ -126,7 +139,7 @@ internal static class Program
 
         foreach (var component in new GH_Component[] { new AssignInventoryComponent(), new SectionCheckComponent(), new GenerateCandidatesComponent(), new ApplyGrammarRuleComponent() })
         {
-            int index = component is ApplyGrammarRuleComponent ? 4 : 1;
+            int index = 1;
             Assert(component.Params.Input[index].Access == GH_ParamAccess.tree, component.Name + " stock port must use tree access");
             component.Params.Input[index].Access = GH_ParamAccess.item;
             var chunk = new GH_IO.Serialization.GH_LooseChunk("old-component");

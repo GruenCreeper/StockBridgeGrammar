@@ -36,6 +36,10 @@ namespace StockBridgeGrammar.Components
             p.AddNumberParameter("Height",   "H",   "Section height in metres.",            GH_ParamAccess.item, 0.12);
             p.AddTextParameter  ("Material", "M",   "Descriptive material label.",          GH_ParamAccess.item, "reclaimed timber");
             p.AddIntegerParameter("Count",   "N",   "How many pieces of this size.",        GH_ParamAccess.item, 4);
+            p.AddNumberParameter("Allowable Stress", "Sigma", "Optional allowable axial stress in kPa. A material name alone does not define strength; when omitted Section Check uses its stated fallback.", GH_ParamAccess.item);
+            p[7].Optional = true;
+            p.AddNumberParameter("Elastic Modulus", "E", "Optional elastic modulus in kPa for buckling checks. When omitted Section Check uses its stated fallback.", GH_ParamAccess.item);
+            p[8].Optional = true;
         }
 
         protected override void RegisterOutputParams(GH_OutputParamManager p)
@@ -67,6 +71,9 @@ namespace StockBridgeGrammar.Components
                 Id = id, Type = type, Length = length, Width = width,
                 Height = height, Material = material, Count = count,
             };
+            double sigma = 0, modulus = 0;
+            if (DA.GetData(7, ref sigma)) item.AllowableStress = sigma;
+            if (DA.GetData(8, ref modulus)) item.ElasticModulus = modulus;
             try { StockInventory.ValidateItem(item); }
             catch (ArgumentException ex)
             {

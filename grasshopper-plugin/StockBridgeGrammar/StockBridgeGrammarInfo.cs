@@ -18,6 +18,6 @@ namespace StockBridgeGrammar
         public override Guid Id => new Guid("8c4b9d6a-3e1f-4f2a-8b5c-1a2d3e4f5a6b");
         public override string AuthorName => "GruenCreeper";
         public override string AuthorContact => "https://github.com/GruenCreeper";
-        public override string Version => "1.0.0";
+        public override string Version => "1.6.0";
     }
 }

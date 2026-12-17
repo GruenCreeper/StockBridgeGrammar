@@ -60,10 +60,14 @@ internal static class SectionLimitChecks
             SetNumber(check, 6, test.SL); SetNumber(check, 7, test.BL);
             doc.NewSolution(true);
             Assert(Output(check, 1) == test.Expected, test.Name + ": " + Output(check, 1));
+            var graph = JsonIO.DeserializeGraph(Output(check, 8));
+            Assert(graph.StressLimit == test.SL && graph.BucklingLimit == test.BL &&
+                graph.DefaultAllowableStress == 14000 && graph.EffectiveLengthFactor == 1,
+                "Graph did not capture the applied screening limits and defaults");
             Assert(((GH_Number)check.Params.Output[2].VolatileData.AllData(true).Single()).Value == 0.8, "Stress output was normalized by limit");
             Assert(((GH_Number)check.Params.Output[3].VolatileData.AllData(true).Single()).Value == 0.4, "Buckling output was normalized by limit");
             string rule = Output(check, 9);
-            Assert(rule == (test.Expected == "ok" ? "" : test.Expected == "buckling" ? "splitEdgeToPoint" : "addNodeToStock"), "Incorrect rule");
+            Assert(rule == (test.Expected == "ok" ? "" : test.Expected == "buckling" ? "Splitedge" : "Addnode"), "Incorrect rule");
             Console.WriteLine("PASS limits: " + test.Name);
         }
 
@@ -78,9 +82,13 @@ internal static class SectionLimitChecks
         using (var doc = new GH_Document())
         {
             var check = Setup(doc, tension: true);
+            SetNumber(check, 4, 12345); SetNumber(check, 5, .85);
             SetNumber(check, 7, 0.01);
             doc.NewSolution(true);
             Assert(Output(check, 1) == "ok", "Tension incorrectly triggered buckling");
+            var configured = JsonIO.DeserializeGraph(Output(check, 8));
+            Assert(configured.DefaultAllowableStress == 12345 && configured.EffectiveLengthFactor == .85 &&
+                configured.BucklingLimit == .01, "custom section settings did not propagate");
             Console.WriteLine("PASS limits: tension skips buckling");
         }
         foreach (int index in new[] { 6, 7 })

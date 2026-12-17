@@ -14,7 +14,7 @@ Run, paste this script, and connect a Boolean Toggle. Turn Run on once,
 then turn it off. Set the Curve parameter to the desired Rhino curves.
 
 Read output a for placement and wiring diagnostics. Inspect the Apply
-history and warnings before using or baking Decode's Member Lines.
+History and Report before using or baking Decode's Member Lines.
 """
 
 import System
@@ -298,6 +298,19 @@ def _addsource_method():
     return _addsource_mi
 
 
+def _contains_object(objects, candidate):
+    """Compare document objects or wire sources by their instance IDs."""
+    for existing in objects:
+        if existing is candidate:
+            return True
+        try:
+            if str(existing.InstanceGuid) == str(candidate.InstanceGuid):
+                return True
+        except Exception:
+            continue
+    return False
+
+
 def _call_add_source(dst_param, src_param):
     # 1) direct (works under IronPython GhPython)
     try:
@@ -306,7 +319,13 @@ def _call_add_source(dst_param, src_param):
     except Exception as ex:
         msg = str(ex)
         if ("already has context" in msg) or ("Run Script" in msg):
-            return True, "(re-entry warning suppressed)"
+            try:
+                connected = _contains_object(dst_param.Sources, src_param)
+            except Exception:
+                connected = False
+            if connected:
+                return True, "AddSource reported an error, but the source is connected: " + msg
+            return False, "Connection could not be confirmed: " + msg
         last_err = msg
     # 2) interface MethodInfo invoke (works under Rhino 8 Python 3 / pythonnet)
     mi = _addsource_method()
@@ -332,6 +351,16 @@ def _call_add_source(dst_param, src_param):
     except Exception as ex:
         last_err = str(ex)
     return False, last_err
+
+
+def show_advanced_params(component):
+    try:
+        component.SetAdvancedVisibility(True)
+    except AttributeError:
+        method = component.GetType().GetMethod("SetAdvancedVisibility")
+        if method is None:
+            raise RuntimeError("Install StockBridgeGrammar 1.6.0 before using this example.")
+        method.Invoke(component, System.Array[System.Object]([True]))
 
 
 def wire(src_comp, src_nick, dst_comp, dst_nick, log):
@@ -399,34 +428,23 @@ def make_panel(server, text, pivot, log, w=210, h=28):
     return panel
 
 
-def _clear_previous(doc, log):
-    """Remove any StockBridge components left from a previous run so a
-    re-run rebuilds cleanly instead of bailing or duplicating."""
-    sb_guids = set(str(g) for g in SB.values())
-    victims = []
+def _has_existing_components(doc, log):
+    """Stop before placement when the canvas contains a listed component type."""
+    guids = set(str(g) for g in SB.values())
     for obj in doc.Objects:
         try:
-            if str(obj.ComponentGuid) in sb_guids:
-                victims.append(obj)
+            present = str(obj.ComponentGuid) in guids
         except Exception:
             continue
-    n = 0
-    for obj in victims:
-        try:
-            doc.RemoveObject(obj.Attributes, False)
-            n += 1
-        except Exception:
-            try:
-                doc.RemoveObject(obj, False)
-                n += 1
-            except Exception:
-                pass
-    if n:
-        emit(log, "Cleared {0} StockBridge component(s) from a previous run.".format(n))
+        if present:
+            emit(log, "StockBridge components already exist. Placement stopped; use a new blank canvas. Existing objects were not changed.")
+            return True
+    return False
 
 
 def _populate(doc, log):
-    _clear_previous(doc, log)
+    if _has_existing_components(doc, log):
+        return
 
     server = get_server()
     if server is None:
@@ -437,21 +455,15 @@ def _populate(doc, log):
     created = {}
 
     def safe_add(obj, key):
-        # Keep the reference FIRST: GH often still adds the object even when
-        # AddObject throws a (cosmetic) re-entry error, and we must be able to
-        # wire it afterwards. Without this, a throw would drop the component
-        # from `created` and every wire touching it gets silently skipped —
-        # i.e. components appear on the canvas but with no wires.
-        created[key] = obj
         try:
             doc.AddObject(obj, False)
-            return True
         except Exception as ex:
-            msg = str(ex)
-            if ("already has context" in msg) or ("Run Script" in msg):
-                return True
-            emit(log, "  ! AddObject reported: {0}: {1} (kept for wiring)".format(key, msg))
+            emit(log, "  ! AddObject {0}: {1}".format(key, ex))
+        if not _contains_object(doc.Objects, obj):
+            emit(log, "  ! {0} is not present; its wires were skipped.".format(key))
             return False
+        created[key] = obj
+        return True
 
     # Curve parameter for Rhino selection.
     cv = instantiate(server, CURVE_PARAM_GUID, POS["curves"], log, "Curve param")
@@ -494,7 +506,7 @@ def _populate(doc, log):
     g = created.get
 
     if g("curves") and g("recognize"):
-        wire(g("curves"), "C", g("recognize"), "C", log)
+        wire(g("curves"), "C", g("recognize"), "EdgeLn", log)
     if g("recognize") and g("assign"):
         wire(g("recognize"), "J", g("assign"), "G", log)
     if g("example_stock") and g("assign"):
@@ -509,11 +521,12 @@ def _populate(doc, log):
     if g("example_stock") and g("apply1"):
         wire(g("example_stock"), "J", g("apply1"), "S", log)
     if g("target_picker") and g("apply1"):
-        wire(g("target_picker"), "T", g("apply1"), "T", log)
+        wire(g("target_picker"), "T", g("apply1"), "EdgeID", log)
     if g("panel_split_id") and g("apply1"):
-        wire(g("panel_split_id"), "", g("apply1"), "R", log)
+        wire(g("panel_split_id"), "", g("apply1"), "Rule", log)
     if g("panel_split_p") and g("apply1"):
-        wire(g("panel_split_p"), "", g("apply1"), "P", log)
+        show_advanced_params(g("apply1"))
+        wire(g("panel_split_p"), "", g("apply1"), "Params", log)
 
     # Apply #2 — articulate (chained off Apply #1's Updated Graph)
     if g("apply1") and g("apply2"):
@@ -521,15 +534,15 @@ def _populate(doc, log):
     if g("example_stock") and g("apply2"):
         wire(g("example_stock"), "J", g("apply2"), "S", log)
     if g("target_picker") and g("apply2"):
-        wire(g("target_picker"), "T", g("apply2"), "T", log)
+        wire(g("target_picker"), "T", g("apply2"), "EdgeID", log)
     if g("panel_artic_id") and g("apply2"):
-        wire(g("panel_artic_id"), "", g("apply2"), "R", log)
+        wire(g("panel_artic_id"), "", g("apply2"), "Rule", log)
 
     # Decode the final graph
     if g("apply2") and g("decode"):
         wire(g("apply2"), "G", g("decode"), "G", log)
 
-    emit(log, "Done. Set Run = False, then delete this script.")
+    emit(log, "Placement pass finished. Check diagnostics and set Run=False.")
     emit(log, "Next: set your bridge Curves, then bake Decode's L output.")
 
 
@@ -551,10 +564,7 @@ def main():
         _populate(doc, log)
     except Exception as ex:
         msg = str(ex)
-        if "already has context" in msg or "Run Script" in msg:
-            emit(log, "(re-entry warning suppressed — placement OK)")
-        else:
-            emit(log, "Inline placement raised: {0}".format(msg))
+        emit(log, "Placement interrupted: {0}. Inspect the canvas; some objects or wires may already exist.".format(msg))
     emit(log, "")
     emit(log, "Toggle Run back to False so this script doesn't re-run.")
     return "\n".join(log)

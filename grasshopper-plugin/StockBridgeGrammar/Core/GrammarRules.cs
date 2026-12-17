@@ -33,13 +33,40 @@ namespace StockBridgeGrammar.Core
             "relocateMember",
         };
 
+        // Public names stay short while canonical IDs keep older saved graphs,
+        // rule-history entries and JSON definitions readable.
+        public static string NormalizeId(string ruleId)
+        {
+            string id = (ruleId ?? "").Trim();
+            if (string.Equals(id, "Splitedge", StringComparison.OrdinalIgnoreCase)) return "splitEdgeToPoint";
+            if (string.Equals(id, "Addnode", StringComparison.OrdinalIgnoreCase)) return "addNodeToStock";
+            return SupportedIds.FirstOrDefault(s => string.Equals(s, id, StringComparison.OrdinalIgnoreCase)) ?? id;
+        }
+
+        public static string DisplayId(string ruleId)
+        {
+            switch (NormalizeId(ruleId))
+            {
+                case "splitEdgeToPoint": return "Splitedge";
+                case "addNodeToStock": return "Addnode";
+                default: return NormalizeId(ruleId);
+            }
+        }
+
+        public static string[] PublicIds => SupportedIds.Select(DisplayId).ToArray();
+
         public static GrammarRuleResult Apply(
             BridgeGraph graph, string ruleId, string targetId,
             JObject parameters, List<StockItem> stock)
         {
             var result = new GrammarRuleResult();
+            ruleId = NormalizeId(ruleId);
             parameters = parameters ?? new JObject();
             stock      = stock      ?? new List<StockItem>();
+            int previousNodeCount = graph?.Nodes?.Count ?? 0;
+            int previousMemberCount = graph?.Members?.Count ?? 0;
+            bool previousPlanar = graph?.Nodes == null || graph.Nodes.Any(n => n == null)
+                ? true : IsPlanar(graph.Nodes);
 
             switch (ruleId)
             {
@@ -89,37 +116,77 @@ namespace StockBridgeGrammar.Core
             // Add a geometric Maxwell member-count diagnostic to each successful
             // transformation. This does not test equilibrium, stiffness, support
             // constraints, or stability. Refusals (Graph == null) are untouched.
+            if (result?.Step != null && (ruleId == "addNodeToStock" || ruleId == "splitEdgeToPoint"))
+                result.Step.RuleName = DisplayId(ruleId);
             if (result != null && result.Graph != null)
-                AnnotateDeterminacy(result);
+            {
+                if (ruleId == "addNodeToStock" || ruleId == "splitEdgeToPoint")
+                {
+                    var report = result.Remarks.FirstOrDefault(r => r.StartsWith("Force first |", StringComparison.Ordinal));
+                    if (report == null)
+                    {
+                        report = "Stock only | No force optimization. Supply explicit support axes on Recognize.Fix and complete external loads for structural ranking.";
+                        result.Remarks.Add(report);
+                    }
+                    if (result.Step != null) result.Step.Note += "\n" + report;
+                }
+                AnnotateDeterminacy(result, previousNodeCount, previousMemberCount, previousPlanar);
+            }
             return result;
         }
 
         // Maxwell count — auto 2-D vs 3-D from the geometry:
-        //   planar nodes → DoF = m − (2n − 3)
-        //   3-D nodes    → DoF = m − (3n − 6)
-        // The historical DoF field is a member-count surplus/deficit, not a
-        // measured degree of freedom. These formulas omit support constraints
+        //   planar geometry → count balance = m − (2n − 3)
+        //   spatial geometry → count balance = m − (3n − 6)
+        // This is a member-count surplus/deficit, not a measured degree of
+        // freedom. Geometry alone does not establish the restrained model's
+        // dimension. These formulas omit support constraints
         // and do not establish stability, stiffness, or static determinacy.
-        private static void AnnotateDeterminacy(GrammarRuleResult res)
+        private static void AnnotateDeterminacy(GrammarRuleResult res,
+            int previousNodeCount, int previousMemberCount, bool previousPlanar)
         {
             var g = res.Graph;
             if (g?.Nodes == null || g.Members == null) return;
             int n = g.Nodes.Count, m = g.Members.Count;
+            int supportCount = g.Nodes.Count(node => node.IsSupport == true);
             bool planar = IsPlanar(g.Nodes);
-            int dof = planar ? m - (2 * n - 3) : m - (3 * n - 6);
+            int balance = planar ? m - (2 * n - 3) : m - (3 * n - 6);
+            int previousBalance = previousPlanar
+                ? previousMemberCount - (2 * previousNodeCount - 3)
+                : previousMemberCount - (3 * previousNodeCount - 6);
             string dim = planar ? "2-D" : "3-D";
+            string previousDim = previousPlanar ? "2-D" : "3-D";
             string formula = planar ? $"m−(2n−3) = {m}−(2·{n}−3)" : $"m−(3n−6) = {m}−(3·{n}−6)";
-            string verdict = dof > 0 ? $"member-count surplus +{dof}"
-                           : dof == 0 ? "balanced member count"
-                           : $"member-count deficit {dof}";
-            string line = $"Maxwell count [{dim}]: DoF = {formula} = {dof} → {verdict}. " +
+            string verdict = supportCount > 0 ? "support-aware count not assessed"
+                           : balance > 0 ? $"member-count surplus +{balance}"
+                           : balance == 0 ? "balanced member count"
+                           : $"member-count deficit {balance}";
+            string line = $"Unrestrained geometric Maxwell reference [{dim} geometry, n={n}, m={m}]: count balance = {formula} = {balance} → {verdict}. " +
                 "Count excludes support constraints; it is not a stability, stiffness, or static-determinacy check.";
+            int deltaNodes = n - previousNodeCount, deltaMembers = m - previousMemberCount;
+            line += $"\nTopology count change: Δn={deltaNodes:+0;-0;0}, Δm={deltaMembers:+0;-0;0}; " +
+                $"count balance {previousBalance} ({previousDim} geometry) → {balance} ({dim} geometry).";
+            if (previousPlanar == planar && balance == previousBalance && (deltaNodes != 0 || deltaMembers != 0))
+                line += supportCount > 0
+                    ? " This operation preserves the unrestrained reference balance; it does not assess the supported model."
+                    : " This operation preserves the member-count balance; repeating it alone does not remove an existing deficit.";
+            if (supportCount > 0)
+            {
+                const string supportRemarkPrefix = "Maxwell support check:";
+                string supportRemark = g.Nodes.Where(n => n.IsSupport == true).All(n => !string.IsNullOrWhiteSpace(n.Restraints))
+                    ? $"{supportRemarkPrefix} explicit support directions recorded. The geometric count in History excludes restraints."
+                    : $"{supportRemarkPrefix} not assessed ({dim} geometry, n={n}, m={m}, unrestrained reference balance = {balance}). " +
+                    $"{supportCount} support node(s) are recorded, but their support restraint directions are unknown/unavailable. " +
+                    "No support-aware Maxwell count was performed. The unrestrained geometric reference in History does not establish a member-count deficit or stability of the supported model.";
+                res.Remarks.Add(supportRemark);
+                line += "\n" + supportRemark;
+            }
             if (res.Step != null)
                 res.Step.Note = string.IsNullOrEmpty(res.Step.Note) ? line : res.Step.Note + "\n" + line;
-            if (dof < 0)
+            if (balance < 0 && supportCount == 0)
                 res.Warnings.Add(
-                    $"Maxwell member-count deficit ({dim}, DoF = {dof} < 0): the graph may be under-braced. " +
-                    "Verify geometry, support constraints, and structural response; this count alone does not determine stability.");
+                    $"Maxwell member-count deficit ({dim} geometry, n={n}, m={m}, count balance = {balance} < 0). " +
+                    "Support constraints are excluded. Verify geometry, support constraints, and structural response; this count alone does not determine stability.");
         }
 
         // Geometric plane classification for the count diagnostic only.
@@ -1811,7 +1878,7 @@ namespace StockBridgeGrammar.Core
         }
 
         // ---------------- 12. addNodeToStock -------------------------
-        // Position supplies three anchors; targetPoint is an approximate location.
+        // NodeIDs supplies three anchors; targetPoint is an approximate location.
         // Three distinct available stock pieces determine a non-coplanar node by
         // three-sphere intersection. Inventory lengths are used in full.
         public static GrammarRuleResult AddNodeToStock(
@@ -2477,16 +2544,35 @@ namespace StockBridgeGrammar.Core
             BridgeGraph g, string targetId, JObject p, List<StockItem> stock)
         {
             var res = new GrammarRuleResult();
+            if (g?.Nodes == null || g.Members == null)
+            { res.Warnings.Add("splitEdgeToPoint requires a graph with nodes and members."); return res; }
             if (stock == null || stock.Count == 0)
             {
                 res.Warnings.Add("splitEdgeToPoint is stock-driven — connect Stock JSON.");
                 return res;
             }
+            // Stage all geometry, including optional new support points. A
+            // refused search must not leave orphan nodes in the input graph.
+            g = JsonIO.DeserializeGraph(JsonIO.Serialize(g));
+            p = p ?? new JObject();
+            bool FiniteDistance(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
+            bool boundedSearch = p["searchRadius"] != null;
+            double searchRadius = 0;
+            if (boundedSearch &&
+                ((p["searchRadius"].Type != JTokenType.Float && p["searchRadius"].Type != JTokenType.Integer) ||
+                 !FiniteDistance(searchRadius = p["searchRadius"].Value<double>()) || searchRadius < 0))
+            { res.Warnings.Add("searchRadius must be a non-negative finite distance in metres."); return res; }
+            var foldAtTok = p["foldAt"] as JArray;
+            if (p["foldAt"] != null && (foldAtTok == null || foldAtTok.Count != 3 ||
+                foldAtTok.Any(t => (t.Type != JTokenType.Integer && t.Type != JTokenType.Float) || !FiniteDistance(t.Value<double>()))))
+            { res.Warnings.Add("foldAt must contain exactly 3 finite coordinates [x,y,z]."); return res; }
+            if (boundedSearch && foldAtTok == null && !ForceSearch.Enabled(g))
+            { res.Warnings.Add("searchRadius requires foldAt; supply P to define the search centre."); return res; }
             // ---- resolve the edge + the brace point(s) ----
         // Two brace points add one fold node and three net members; one brace
         // point adds one fold node and two net members. These count changes do
         // not establish rigidity or stability. Target "edge,P1,P2" or params
-        // "to":["P1","P2"]. A Rhino Point on Apply's Pt snaps to a graph node
+        // "to":["P1","P2"]. Advanced params "points" snap to a graph node
         // or creates a support node, which adds to the total node count.
             string edgeId = targetId;
             var braceIds = new List<string>();
@@ -2502,7 +2588,7 @@ namespace StockBridgeGrammar.Core
             var B = g.Nodes.FirstOrDefault(n => n.Id == m.To);
             if (A == null || B == null) { res.Warnings.Add("edge endpoints missing."); return res; }
 
-            // Rhino point(s) on Pt → params "points": each snaps to a node, or
+            // Advanced params "points": each point snaps to a node, or
             // (isolated, e.g. a hinge support) becomes a NEW support node there.
             var addedSupportIds = new List<string>();
             var pointsTok = p?["points"] as Newtonsoft.Json.Linq.JArray;
@@ -2514,67 +2600,153 @@ namespace StockBridgeGrammar.Core
                         braceIds.Add(ResolveOrAddNode(g, pt[0].Value<double>(), pt[1].Value<double>(), pt[2].Value<double>(), snapTol, pointSupport, addedSupportIds));
             braceIds = braceIds.Where(id => id != A.Id && id != B.Id).Distinct().ToList();
             if (braceIds.Count == 0)
-            { res.Warnings.Add("specify the point(s) to brace to — Target \"edge,P1,P2\", params \"to\":[\"P1\",\"P2\"], or a Point on Pt. Two points provide two braces; structural stability requires separate analysis."); return res; }
+            { res.Warnings.Add("Supply the edge on EdgeID and brace nodes on NodeIDs, or use advanced params to or points. Two brace nodes provide two braces; structural stability requires separate analysis."); return res; }
             var braceNodes = braceIds.Select(id => g.Nodes.FirstOrDefault(n => n.Id == id)).Where(n => n != null).ToList();
             if (braceNodes.Count != braceIds.Count)
             { res.Warnings.Add($"brace point id(s) not found: [{string.Join(",", braceIds)}]."); return res; }
 
-            double maxStock = stock.Max(s => s.Length);
+            // The removed member releases its physical piece; every other
+            // recorded assignment remains reserved throughout the search.
+            var inventoryGraph = new BridgeGraph { Nodes = g.Nodes, Members = g.Members.Where(x => x.Id != m.Id).ToList() };
+            if (!SpatialStockNode.Inventory(inventoryGraph, stock, res, out var groups, out var ledger, 2 + braceNodes.Count)) return res;
+            double maxStock = groups.Max(group => group.Length);
             double L = Dist(A, B);
             if (L < 1e-6) { res.Warnings.Add("edge is zero-length."); return res; }
-            string FitId(double d) => stock.Where(s => s.Length >= d - 1e-6).OrderBy(s => s.Length - d).FirstOrDefault()?.Id;
-            Func<double, double> off = d =>
+
+            var usedIds = new HashSet<string>(inventoryGraph.Members.Select(member => member.Id), StringComparer.Ordinal);
+            string FreshId(string seed)
             {
-                if (d < 1e-6 || d > maxStock + 1e-6) return double.PositiveInfinity;
-                var f = stock.Where(s => s.Length >= d - 1e-6).OrderBy(s => s.Length - d).FirstOrDefault();
-                return f == null ? double.PositiveInfinity : f.Length - d;
-            };
+                string id = seed; int suffix = 1;
+                while (!usedIds.Add(id)) id = seed + "." + suffix++;
+                return id;
+            }
+            var cutIds = new[] { FreshId(m.Id + ".s1"), FreshId(m.Id + ".s2") }
+                .Concat(Enumerable.Range(1, braceNodes.Count).Select(index => FreshId(m.Id + ".c" + index))).ToArray();
+            StockCutPlan Allocate(double[] lengths)
+            {
+                if (lengths.Any(length => !FiniteDistance(length) || length < 1e-6 ||
+                    length > maxStock + StockCutLedger.LengthTolerance)) return null;
+                var requests = lengths.Select((length, index) => new BridgeMember { Id = cutIds[index], Length = length }).ToList();
+                return SpatialStockNode.PlanCuts(inventoryGraph, ledger, stock, requests);
+            }
+            double Fit(double[] lengths, out StockCutPlan allocation)
+            {
+                allocation = Allocate(lengths);
+                return allocation?.Complete == true
+                    ? Math.Max(0, allocation.TotalStockUsed - allocation.Allocations.Values.Sum(cut => cut.Length))
+                    : double.PositiveInfinity;
+            }
 
             Func<BridgeNode, double, double, double, double> D3 = (nd, x, y, z) =>
                 Math.Sqrt((nd.X - x) * (nd.X - x) + (nd.Y - y) * (nd.Y - y) + (nd.Z - z) * (nd.Z - z));
+            double[] LengthsAt(double x, double y, double z) => new[] { D3(A, x, y, z), D3(B, x, y, z) }
+                .Concat(braceNodes.Select(n => D3(n, x, y, z))).ToArray();
             double ux = (B.X - A.X) / L, uy = (B.Y - A.Y) / L, uz = (B.Z - A.Z) / L;
             double pX = 0, pY = 0, pZ = 0, foldApex = 0;
             bool folded = false, done = false;
 
-            // (1) USER-PLACED fold: params "foldAt":[x,y,z] (Apply's Fp point) →
-            // search a small neighbourhood of THAT point for the spot whose
-            // halves + braces best fit stock, staying as close to the wanted point
-            // as possible. Put the fold where YOU want it (e.g. mid-panel for an
-            // X) and only fine-tune for stock. foldSearch sets the radius.
-            var foldAtTok = p?["foldAt"] as Newtonsoft.Json.Linq.JArray;
+            // (1) Search around P, retaining the winning joint allocation for
+            // both halves and all braces. A zero radius tests only P.
+            StockCutPlan cutPlan = null;
+            bool forceFirst = ForceSearch.Enabled(g);
+            if (forceFirst && foldAtTok == null)
+            {
+                foldAtTok = new JArray((A.X + B.X) / 2, (A.Y + B.Y) / 2, (A.Z + B.Z) / 2);
+                if (!boundedSearch) searchRadius = maxStock;
+                boundedSearch = true;
+                res.Remarks.Add($"No P supplied. Searching around the edge midpoint, radius {searchRadius:G6}m.");
+            }
             if (foldAtTok != null && foldAtTok.Count == 3)
             {
                 double fx = foldAtTok[0].Value<double>(), fy = foldAtTok[1].Value<double>(), fz = foldAtTok[2].Value<double>();
-                double rad = p?["foldSearch"]?.Value<double?>() ?? 0.6;
-                double bestS = double.PositiveInfinity, cx = fx, cy = fy, cz = fz;
-                for (int pass = 0; pass < 2; pass++)
+                double rad = boundedSearch ? searchRadius : p?["foldSearch"]?.Value<double?>() ?? 0.6;
+                if (!FiniteDistance(rad) || rad < 0)
+                { res.Warnings.Add("foldSearch must be a non-negative finite distance in metres."); return res; }
+                var centre = new SpatialStockNode.Vec(fx, fy, fz);
+                StockCutPlan Evaluate(SpatialStockNode.Vec point)
                 {
-                    double r = pass == 0 ? rad : rad / 5.0, st = r / 10.0;
-                    for (double dx = -r; dx <= r + 1e-9; dx += st)
-                        for (double dy = -r; dy <= r + 1e-9; dy += st)
-                            for (double dz = -r; dz <= r + 1e-9; dz += st)
-                            {
-                                double vx = cx + dx, vy = cy + dy, vz = cz + dz;
-                                double sum = off(D3(A, vx, vy, vz)) + off(D3(B, vx, vy, vz));
-                                if (double.IsInfinity(sum)) continue;
-                                bool ok = true;
-                                foreach (var P in braceNodes) { double o = off(D3(P, vx, vy, vz)); if (double.IsInfinity(o)) { ok = false; break; } sum += o; }
-                                if (!ok) continue;
-                                double distF = Math.Sqrt((vx - fx) * (vx - fx) + (vy - fy) * (vy - fy) + (vz - fz) * (vz - fz));
-                                double score = sum + 0.5 * distF;   // best stock fit, but stay near the wanted point
-                                if (score < bestS) { bestS = score; pX = vx; pY = vy; pZ = vz; }
-                            }
-                    if (!double.IsInfinity(bestS)) { cx = pX; cy = pY; cz = pZ; }
+                    if (g.Nodes.Any(n => D3(n, point.X, point.Y, point.Z) < 1e-3)) return null;
+                    return Allocate(LengthsAt(point.X, point.Y, point.Z));
                 }
-                if (double.IsInfinity(bestS))
-                { res.Warnings.Add($"no buildable fold within {rad:F2}m of the Fp point keeps halves + braces within stock ({maxStock:F2}m). Move Fp, widen foldSearch, or add longer stock."); return res; }
+                var anchors = new[] { A, B }.Concat(braceNodes).ToArray();
+                var mechanics = forceFirst ? new ForceSearch(g, inventoryGraph.Members, anchors, NextNodeId(g, "S", g.Nodes.Count),
+                    cutIds, p["averageLoad"]?.Value<bool>() ?? true, "splitEdgeToPoint", stock, ledger) : null;
+                if (mechanics?.Invalid == true) { res.Warnings.Add(mechanics.Failure); return res; }
+                var search = new StockPositionSearch(centre, rad, ledger, Evaluate, mechanics);
+                search.Run(anchors.Select(SpatialStockNode.Vec.Of).ToArray(), maxStock);
+                if (search.Plan == null && rad > 0)
+                {
+                    // Retain the dense feasibility pass for difficult folds, but
+                    // avoid thousands of full packing trials on ordinary graphs.
+                    double step = rad / 10;
+                    for (int i = -10; i <= 10; i++)
+                    for (int j = -10; j <= 10; j++)
+                    for (int k = -10; k <= 10; k++)
+                        if (i * i + j * j + k * k <= 100)
+                            search.Consider(centre + new SpatialStockNode.Vec(i * step, j * step, k * step));
+                    search.Refine(rad);
+                }
+                if (search.Plan == null && mechanics?.Failure != null)
+                { res.Warnings.Add("No structurally solvable candidate found. " + mechanics.Failure); return res; }
+                if (search.Plan == null)
+                { res.Warnings.Add($"No sampled fold within the {rad:F2}m search region around P has a feasible continuous cut plan in the current stock and reusable offcuts. Move P, widen the search radius, or provide more suitable stock."); return res; }
+                pX = search.Position.X; pY = search.Position.Y; pZ = search.Position.Z;
+                cutPlan = search.Plan;
+                res.Remarks.Add(search.Summary);
+                if (search.ForceReport != null) res.Remarks.Add(search.ForceReport);
                 double tpr = (pX - A.X) * ux + (pY - A.Y) * uy + (pZ - A.Z) * uz;
-                foldApex = D3(A, A.X + tpr * ux, A.Y + tpr * uy, A.Z + tpr * uz);
                 foldApex = Math.Sqrt((pX - (A.X + tpr * ux)) * (pX - (A.X + tpr * ux)) + (pY - (A.Y + tpr * uy)) * (pY - (A.Y + tpr * uy)) + (pZ - (A.Z + tpr * uz)) * (pZ - (A.Z + tpr * uz)));
                 folded = foldApex > 0.05; done = true;
             }
 
-            // (2) AUTO fold: two halves at FULL stock length put V on a CIRCLE
+            // (2) AUTO cutting placement: a shared parent/offcut is not a pair
+            // of full-length bars. Try a small deterministic set near the edge
+            // and brace centroid, with a real off-axis fold, before the original
+            // full-length circle search. Every point still needs a complete
+            // joint cut plan; short leftovers are never spliced together.
+            if (!done)
+            {
+                double nx = 0, ny = 0, nz = 0, normalLength = 0;
+                foreach (var brace in braceNodes)
+                {
+                    double dx = brace.X - A.X, dy = brace.Y - A.Y, dz = brace.Z - A.Z;
+                    double cx = uy * dz - uz * dy, cy = uz * dx - ux * dz, cz = ux * dy - uy * dx;
+                    double length = Math.Sqrt(cx * cx + cy * cy + cz * cz);
+                    if (length > normalLength) { nx = cx; ny = cy; nz = cz; normalLength = length; }
+                }
+                if (normalLength <= 1e-8)
+                {
+                    double rx = Math.Abs(ux) < .9 ? 1 : 0, ry = Math.Abs(ux) < .9 ? 0 : 1;
+                    nx = -uz * ry; ny = uz * rx; nz = ux * ry - uy * rx;
+                    normalLength = Math.Sqrt(nx * nx + ny * ny + nz * nz);
+                }
+                nx /= normalLength; ny /= normalLength; nz /= normalLength;
+                var centres = new[] { new[] { (A.X + B.X) / 2, (A.Y + B.Y) / 2, (A.Z + B.Z) / 2 },
+                    new[] { (A.X + B.X + braceNodes.Sum(n => n.X)) / (2 + braceNodes.Count),
+                        (A.Y + B.Y + braceNodes.Sum(n => n.Y)) / (2 + braceNodes.Count),
+                        (A.Z + B.Z + braceNodes.Sum(n => n.Z)) / (2 + braceNodes.Count) } };
+                double scoreBest = double.PositiveInfinity;
+                foreach (var centre in centres)
+                foreach (double height in new[] { .01, .05, .1, .25, .5, maxStock / 4 }.Distinct())
+                for (int sign = -1; sign <= 1; sign += 2)
+                {
+                    double vx = centre[0] + sign * height * nx, vy = centre[1] + sign * height * ny, vz = centre[2] + sign * height * nz;
+                    if (g.Nodes.Any(n => D3(n, vx, vy, vz) < 1e-3)) continue;
+                    var lengths = LengthsAt(vx, vy, vz);
+                    if (double.IsInfinity(Fit(lengths, out var plan))) continue;
+                    double score = plan.TotalStockUsed + .01 * lengths.Sum() + .001 * height;
+                    if (score >= scoreBest) continue;
+                    scoreBest = score; pX = vx; pY = vy; pZ = vz;
+                }
+                if (!double.IsInfinity(scoreBest))
+                {
+                    double along = (pX - A.X) * ux + (pY - A.Y) * uy + (pZ - A.Z) * uz;
+                    foldApex = Math.Sqrt(Math.Pow(pX - A.X - along * ux, 2) + Math.Pow(pY - A.Y - along * uy, 2) + Math.Pow(pZ - A.Z - along * uz, 2));
+                    folded = foldApex > 1e-8; done = true;
+                }
+            }
+
+            // (3) AUTO fold fallback: two halves at FULL stock length put V on a CIRCLE
             // (radius h ⟂ A–B); search the circle for the spot whose braces fit
             // stock with least offcut. The stock pair sets the height.
             if (!done)
@@ -2584,7 +2756,7 @@ namespace StockBridgeGrammar.Core
                 double e1x = uy * rz - uz * ry, e1y = uz * rx - ux * rz, e1z = ux * ry - uy * rx;
                 double e1l = Math.Sqrt(e1x * e1x + e1y * e1y + e1z * e1z); e1x /= e1l; e1y /= e1l; e1z /= e1l;
                 double e2x = uy * e1z - uz * e1y, e2y = uz * e1x - ux * e1z, e2z = ux * e1y - uy * e1x;
-                var lens = stock.Select(s => s.Length).Where(x => x <= maxStock + 1e-6).Distinct().OrderBy(x => x).ToList();
+                var lens = groups.Select(group => group.Length).ToList();
                 double bScore = double.PositiveInfinity, bVx = 0, bVy = 0, bVz = 0;
                 foreach (var La in lens)
                     foreach (var Lb in lens)
@@ -2598,9 +2770,9 @@ namespace StockBridgeGrammar.Core
                         {
                             double th = dg * Math.PI / 180.0, cth = Math.Cos(th), sth = Math.Sin(th);
                             double Vx = ox + h * (cth * e1x + sth * e2x), Vy = oy + h * (cth * e1y + sth * e2y), Vz = oz + h * (cth * e1z + sth * e2z);
-                            double sumOff = 0; bool ok = true;
-                            foreach (var P in braceNodes) { double o = off(D3(P, Vx, Vy, Vz)); if (double.IsInfinity(o)) { ok = false; break; } sumOff += o; }
-                            if (!ok) continue;
+                            if (g.Nodes.Any(n => D3(n, Vx, Vy, Vz) < 1e-3)) continue;
+                            double sumOff = Fit(LengthsAt(Vx, Vy, Vz), out _);
+                            if (double.IsInfinity(sumOff)) continue;
                             double score = sumOff + 0.05 * (La + Lb - L);
                             if (score < bScore) { bScore = score; bVx = Vx; bVy = Vy; bVz = Vz; foldApex = h; }
                         }
@@ -2617,7 +2789,8 @@ namespace StockBridgeGrammar.Core
                         for (double t = lo; t <= hi + 1e-9; t += step[pass])
                         {
                             double vX = A.X + t * (B.X - A.X), vY = A.Y + t * (B.Y - A.Y), vZ = A.Z + t * (B.Z - A.Z);
-                            double w = off(t * L) + off((1 - t) * L) + off(D3(C, vX, vY, vZ));
+                            if (g.Nodes.Any(n => D3(n, vX, vY, vZ) < 1e-3)) continue;
+                            double w = Fit(LengthsAt(vX, vY, vZ), out _);
                             if (w < bw) { bw = w; bestT = t; }
                         }
                     }
@@ -2630,25 +2803,39 @@ namespace StockBridgeGrammar.Core
                 { res.Warnings.Add($"could not fold {m.Id} so the point reaches both braces [{string.Join(",", braceIds)}] within stock ({maxStock:F2}m). Pick nearer brace points or add longer stock."); return res; }
             }
 
-            var V = new BridgeNode { Id = NextNodeId(g, "S", g.Nodes.Count), X = Math.Round(pX, 4), Y = Math.Round(pY, 4), Z = Math.Round(pZ, 4) };
+            // Preserve solved precision: coordinate rounding could violate a
+            // fixed P or push a member beyond its reserved piece length.
+            var V = new BridgeNode { Id = NextNodeId(g, "S", g.Nodes.Count), X = pX, Y = pY, Z = pZ };
             if (g.Nodes.Any(n => Dist(n, V) < 1e-3))
             { res.Warnings.Add("the split point coincides with an existing node."); return res; }
 
+            if (cutPlan == null) cutPlan = Allocate(LengthsAt(V.X, V.Y, V.Z));
+            if (cutPlan?.Complete != true)
+            { res.Warnings.Add("The chosen fold cannot reserve a non-overlapping continuous cut plan; the graph was left unchanged."); return res; }
             g.Members.RemoveAll(x => x.Id == m.Id);
             g.Nodes.Add(V);
             double lVA = Dist(A, V), lVB = Dist(V, B);
             var added = new List<string>();
-            var s1 = new BridgeMember { Id = $"{m.Id}.s1", From = A.Id, To = V.Id, Length = Round(lVA), AssignedStockId = FitId(lVA) };
-            var s2 = new BridgeMember { Id = $"{m.Id}.s2", From = V.Id, To = B.Id, Length = Round(lVB), AssignedStockId = FitId(lVB) };
+            BridgeMember AssignedMember(string id, string from, string to, double length, StockCutAllocation piece) => new BridgeMember
+            {
+                Id = id, From = from, To = to, Length = length,
+                AssignedStockId = piece.StockId, AssignedStockPieceId = piece.PieceId,
+                AssignedStockStart = piece.Start
+            };
+            var s1 = AssignedMember(cutIds[0], A.Id, V.Id, lVA, cutPlan.Allocations[cutIds[0]]);
+            var s2 = AssignedMember(cutIds[1], V.Id, B.Id, lVB, cutPlan.Allocations[cutIds[1]]);
             g.Members.Add(s1); g.Members.Add(s2); added.Add(s1.Id); added.Add(s2.Id);
             var bn = new List<string>(); int ci = 0;
             foreach (var P in braceNodes)
             {
                 double d = Dist(V, P);
-                var c = new BridgeMember { Id = $"{m.Id}.c{++ci}", From = V.Id, To = P.Id, Length = Round(d), AssignedStockId = FitId(d) };
+                ++ci;
+                var c = AssignedMember(cutIds[ci + 1], V.Id, P.Id, d, cutPlan.Allocations[cutIds[ci + 1]]);
                 g.Members.Add(c); added.Add(c.Id);
                 bn.Add($"{c.Id}→{P.Id}({d:F2}m→{c.AssignedStockId ?? "?"})");
             }
+            cutPlan.ApplyTo(g.Members);
+            if (cutPlan.Repacked) res.Remarks.AddRange(cutPlan.Warnings);
 
             res.Graph = g;
             res.Step = new GrammarRuleHistoryStep
@@ -2660,7 +2847,11 @@ namespace StockBridgeGrammar.Core
                     $"split edge {m.Id} ({A.Id}–{B.Id}, L={L:F2}m) at point {V.Id}, braced to {braceNodes.Count} point(s) [{string.Join(",", braceIds)}] — " +
                     (folded ? $"FOLDED into an angle (apex {foldApex:F2}m; halves {lVA:F2}+{lVB:F2}>{L:F2})" : "placed ON the line (straight)") + "\n" +
                     $"fold node +1, Δm+{1 + braceNodes.Count} ({(braceNodes.Count >= 2 ? "two or more braces" : "one brace")}; topology change only, not a stability check)\n" +
-                    $"halves {s1.Id}({lVA:F2}m→{s1.AssignedStockId ?? "?"}), {s2.Id}({lVB:F2}m→{s2.AssignedStockId ?? "?"}); braces [{string.Join(", ", bn)}]; removed {m.Id}" +
+                    $"halves {s1.Id}({lVA:F2}m→{s1.AssignedStockPieceId}), {s2.Id}({lVB:F2}m→{s2.AssignedStockPieceId}); braces [{string.Join(", ", bn)}]; removed {m.Id}; cuts [{string.Join(", ", cutIds.Select(id => {
+                        var cut = cutPlan.Allocations[id];
+                        return cut.PieceId + ":[" + cut.Start.ToString("G8", System.Globalization.CultureInfo.InvariantCulture) + "," + cut.End.ToString("G8", System.Globalization.CultureInfo.InvariantCulture) + "]m";
+                    }))}]; final reusable offcuts [{string.Join(", ", cutIds.Select(id => cutPlan.Allocations[id].PieceId).Distinct(StringComparer.Ordinal).Select(id =>
+                        id + ": offcut=" + SpatialStockNode.Remaining(cutPlan, id).ToString("G8", System.Globalization.CultureInfo.InvariantCulture) + "m"))}]; zero saw kerf assumed" +
                     (addedSupportIds.Count > 0 ? $"\ncreated support node(s) for isolated point(s): [{string.Join(",", addedSupportIds)}]" : ""),
                 AddedNodeIds = new List<string> { V.Id }.Concat(addedSupportIds).ToList(),
                 AddedMemberIds = added,
@@ -2672,8 +2863,8 @@ namespace StockBridgeGrammar.Core
         // ---------------- 19. relocateMember -------------------------
         // Move a member: remove the target member and add a NEW member between
         // two chosen endpoints (Δm = 0).
-        // Endpoints may be node ids (Target "M,Pa,Pb") or Rhino points on Apply's
-        // Pt (each snaps to a node, or an isolated point becomes a support node).
+        // Apply accepts one EdgeID and two NodeIDs. Advanced params "points" can
+        // supply coordinates that snap to nodes or create support nodes.
         // It is its own inverse — relocate back to undo. Stock-fits the new bar.
         public static GrammarRuleResult RelocateMember(
             BridgeGraph g, string targetId, JObject p, List<StockItem> stock)
@@ -2700,10 +2891,10 @@ namespace StockBridgeGrammar.Core
                         endIds.Add(ResolveOrAddNode(g, pt[0].Value<double>(), pt[1].Value<double>(), pt[2].Value<double>(), snapTol, pointSupport, addedSupportIds));
 
             if (memId == null)
-            { res.Warnings.Add("specify the member to move — Target \"M,Pa,Pb\" or params \"member\":\"M\"."); return res; }
+            { res.Warnings.Add("Supply the member to move on EdgeID, or use advanced params member."); return res; }
             endIds = endIds.Distinct().ToList();
             if (endIds.Count < 2)
-            { res.Warnings.Add("specify the TWO endpoints for the new member — Target \"M,Pa,Pb\", params \"to\":[\"Pa\",\"Pb\"], or two Points on Pt."); return res; }
+            { res.Warnings.Add("Supply two destination NodeIDs, or use advanced params to or points for the new member endpoints."); return res; }
 
             var m = g.Members.First(x => x.Id == memId);
             var byId = g.Nodes.ToDictionary(n => n.Id);

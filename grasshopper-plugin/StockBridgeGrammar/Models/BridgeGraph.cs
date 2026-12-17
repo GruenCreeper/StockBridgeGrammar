@@ -3,8 +3,8 @@ using Newtonsoft.Json;
 
 namespace StockBridgeGrammar.Models
 {
-    // The full bridge graph. Nodes + members only — no bays, no chord/role
-    // classification, no auto-inferred supports.
+    // The graph also carries the external loads and workflow state needed to
+    // pass a design through successive grammar operations without losing context.
     public class BridgeGraph
     {
         [JsonProperty("source")]
@@ -15,6 +15,36 @@ namespace StockBridgeGrammar.Models
 
         [JsonProperty("members")]
         public List<BridgeMember> Members { get; set; } = new List<BridgeMember>();
+
+        [JsonProperty("loads")]
+        public List<BridgeLoad> Loads { get; set; } = new List<BridgeLoad>();
+
+        [JsonProperty("revision")]
+        public int Revision { get; set; }
+
+        // current = forces belong to this revision; stale = the structure or
+        // loads changed; missing = no complete analysis has been supplied.
+        [JsonProperty("analysisState")]
+        public string AnalysisState { get; set; } = "missing";
+
+        [JsonProperty("analysisRevision", NullValueHandling = NullValueHandling.Ignore)]
+        public int? AnalysisRevision { get; set; }
+
+        // Inputs from the latest Section Check, carried through rule chains.
+        [JsonProperty("stressLimit", NullValueHandling = NullValueHandling.Ignore)]
+        public double? StressLimit { get; set; }
+
+        [JsonProperty("bucklingLimit", NullValueHandling = NullValueHandling.Ignore)]
+        public double? BucklingLimit { get; set; }
+
+        [JsonProperty("effectiveLengthFactor", NullValueHandling = NullValueHandling.Ignore)]
+        public double? EffectiveLengthFactor { get; set; }
+
+        [JsonProperty("defaultAllowableStress", NullValueHandling = NullValueHandling.Ignore)]
+        public double? DefaultAllowableStress { get; set; }
+
+        [JsonProperty("history")]
+        public List<GrammarRuleHistoryStep> History { get; set; } = new List<GrammarRuleHistoryStep>();
 
         [JsonProperty("report", NullValueHandling = NullValueHandling.Ignore)]
         public List<string> Report { get; set; }

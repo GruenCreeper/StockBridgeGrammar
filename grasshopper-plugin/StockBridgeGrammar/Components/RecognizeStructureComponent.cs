@@ -1,7 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Linq;
 using Grasshopper.Kernel;
+using Grasshopper.Kernel.Parameters;
+using Grasshopper.Kernel.Types;
 using Rhino.Geometry;
 using StockBridgeGrammar.Core;
 using StockBridgeGrammar.Models;
@@ -15,10 +18,8 @@ namespace StockBridgeGrammar.Components
           : base(
                 "StockBridge Recognize Structure",
                 "SBRecognize",
-                "Read Rhino curves / lines / polylines as a bridge graph " +
-                "(nodes + members), without chord/role/bay inference. " +
-                "the output is a flat undirected graph suitable for " +
-                "irregular, non-traditional truss layouts.",
+                "Import edge geometry and optional signed axial forces into a bridge graph. " +
+                "Supply Existing Graph when updating analysis to preserve IDs, stock allocations and rule history.",
                 "StockBridge", "1. Recognize")
         {
         }
@@ -29,22 +30,32 @@ namespace StockBridgeGrammar.Components
 
         protected override void RegisterInputParams(GH_InputParamManager p)
         {
-            p.AddCurveParameter("Curves", "C", "Truss curves / lines / polylines",
+            p.AddCurveParameter("Edge Lines", "EdgeLn", "Truss curves / lines / polylines. EdgeMag and EdgeID follow this exact order.",
                 GH_ParamAccess.list);
             p.AddNumberParameter("Tolerance", "Tol",
                 "Node merge tolerance (m). Endpoints within this distance fuse.",
                 GH_ParamAccess.item, 0.01);
+            p[1].Optional = true;
             p.AddPointParameter("Support Points", "S",
-                "Optional manual support points. Each point snaps to the " +
-                "nearest node and marks IsSupport = true. No automatic " +
-                "support inference.",
+                "Support points in the same order as Fix. Without Fix these are support markers only. " +
+                "With Fix, each support must uniquely match an existing node within Tol.",
                 GH_ParamAccess.list);
             p[2].Optional = true;
-            p.AddVectorParameter("Span Direction", "D",
-                "Optional span direction hint. Kept for downstream rules " +
-                "that may use it; the recognizer itself ignores it now.",
-                GH_ParamAccess.item, new Vector3d(1, 0, 0));
+            p.AddNumberParameter("Edge Forces", "EdgeMag", "Optional signed axial forces in kN (+tension, -compression), one per EdgeLn. An absent force is not zero.", GH_ParamAccess.list);
             p[3].Optional = true;
+            p.AddTextParameter("Edge IDs", "EdgeID", "Optional unique IDs, one per EdgeLn. With Existing Graph, IDs and geometry must both match. Without IDs, existing edges are matched uniquely by geometry.", GH_ParamAccess.list);
+            p[4].Optional = true;
+            p.AddPointParameter("Load Points", "LP", "VGS Extract Form Diagram ExtForceAppPt, or external load points. May be omitted when LV contains original ExtForceLn lines; their From points are then used.", GH_ParamAccess.list);
+            p[5].Optional = true;
+            p.AddGenericParameter("External Loads", "LV", "Connect VGS Extract Form Diagram ExtForceLn directly, or external-load vectors in kN. Lines become To - From without normalizing; optional LP must match each line.From in the same order. Do not mix lines and vectors.", GH_ParamAccess.list);
+            p[6].Optional = true;
+            p.AddTextParameter("Existing Graph", "G0", "Optional latest graph from Apply. Updates analysis only when EdgeLn matches its complete geometry; preserves IDs, stock and rule history.", GH_ParamAccess.item);
+            p[7].Optional = true;
+            p.AddTextParameter("Restraints", "Fix", "Locked world-axis translations, one entry per support in S order. " +
+                "For example, Z,Z,XYZ,XYZ locks only Z on the first two supports and all translations on the last two. " +
+                "Use a list or comma-separated text. Omit to preserve known restraints from G0. No directions are inferred.",
+                GH_ParamAccess.list);
+            p[8].Optional = true;
         }
 
         protected override void RegisterOutputParams(GH_OutputParamManager p)
@@ -57,40 +68,119 @@ namespace StockBridgeGrammar.Components
             p.AddTextParameter("Warnings",     "W", "Tolerance / topology warnings",  GH_ParamAccess.list);
         }
 
+        public override bool Write(GH_IO.Serialization.GH_IWriter writer)
+        {
+            writer.SetInt32("CompactRecognizeSchema", 2);
+            ExternalLoadArchive.Write((Param_GenericObject)Params.Input[6], writer);
+            return base.Write(writer);
+        }
+
+        public override bool Read(GH_IO.Serialization.GH_IReader reader)
+        {
+            var effective = reader.ItemExists("CompactRecognizeSchema") ? reader :
+                ComponentArchive.Remap(reader, new[] { 0, 1, 2, 4, 5, 6, 7, 8 });
+            bool result = base.Read(effective);
+            // Legacy LV was a typed Vector parameter. Restore its actual force
+            // data separately from the archived input's wiring/identity.
+            ExternalLoadArchive.Restore((Param_GenericObject)Params.Input[6], effective,
+                ComponentArchive.Parameter(effective, true, 6));
+            // Restore current labels and access modes without replacing saved
+            // parameter GUIDs, sources or persistent values.
+            var defaults = new RecognizeStructureComponent();
+            for (int i = 0; i < Params.Input.Count; i++)
+            {
+                var input = Params.Input[i];
+                var current = defaults.Params.Input[i];
+                input.Name = current.Name;
+                input.NickName = current.NickName;
+                input.Description = current.Description;
+                input.Access = current.Access;
+                input.Optional = current.Optional;
+            }
+            return result;
+        }
+
         protected override void SolveInstance(IGH_DataAccess DA)
         {
+            Message = "";
             var curves      = new List<Curve>();
             double tol      = 0.01;
             var supportPts  = new List<Point3d>();
-            var spanDir     = new Vector3d(1, 0, 0);
 
             if (!DA.GetDataList(0, curves) || curves.Count == 0)
             {
                 AddRuntimeMessage(GH_RuntimeMessageLevel.Warning,
                     "Please connect Rhino line / curve / polyline members " +
-                    "to the Curves (C) input.");
+                    "to the Edge Lines (EdgeLn) input.");
                 return;
             }
             DA.GetData(1, ref tol);
-            if (tol <= 0)
+            if (double.IsNaN(tol) || double.IsInfinity(tol) || tol <= 0)
             {
                 AddRuntimeMessage(GH_RuntimeMessageLevel.Warning,
                     "Tolerance must be > 0. Using 0.01.");
                 tol = 0.01;
             }
             DA.GetDataList(2, supportPts);
-            DA.GetData(3, ref spanDir);
+            var forces = new List<double>();
+            var edgeIds = new List<string>();
+            var loadPoints = new List<Point3d>();
+            var loadValues = new List<IGH_Goo>();
+            DA.GetDataList(3, forces);
+            DA.GetDataList(4, edgeIds);
+            DA.GetDataList(5, loadPoints);
+            DA.GetDataList(6, loadValues);
+            string previousJson = null;
+            DA.GetData(7, ref previousJson);
+            var restraints = new List<string>();
+            DA.GetDataList(8, restraints);
 
             var opts = new Recognizer.Options
             {
                 Tolerance     = tol,
-                SpanDirection = spanDir,
                 SupportPoints = (supportPts != null && supportPts.Count > 0)
                                 ? supportPts : null,
+                SupportRestraints = restraints.Count > 0 ? restraints : null,
             };
 
             BridgeGraph graph;
-            try { graph = Recognizer.Recognize(curves, opts); }
+            try
+            {
+                if (Params.Input[8].SourceCount > 0 && restraints.Count == 0)
+                    throw new ArgumentException("Connected Fix supplied no restraints. Supply one axis code per support in S order.");
+                if (Params.Input[2].SourceCount > 0 && supportPts.Count == 0)
+                    throw new ArgumentException("Connected S supplied no support points. Check the Rhino references or disconnect S to retain supports from G0.");
+                if ((Params.Input[3].SourceCount > 0 && forces.Count == 0) ||
+                    (Params.Input[4].SourceCount > 0 && edgeIds.Count == 0))
+                    throw new ArgumentException("Connected EdgeMag/EdgeID supplied no values. Check the upstream analysis before updating the graph.");
+                ExternalLoadInput.ValidateSources(Params.Input[5].SourceCount > 0,
+                    Params.Input[6].SourceCount > 0, loadPoints.Count, loadValues.Count);
+                var loadReport = new List<string>();
+                var external = ExternalLoadInput.Convert(loadValues, loadPoints, tol, loadReport);
+                var previous = string.IsNullOrWhiteSpace(previousJson) ? null : JsonIO.DeserializeGraph(previousJson);
+                graph = Recognizer.ImportAnalysis(curves, opts, edgeIds, forces, previous, external.Points, external.Vectors);
+                if (graph.Report == null) graph.Report = new List<string>();
+                graph.Report.AddRange(loadReport);
+                var supports = graph.Nodes.Where(n => n.IsSupport == true).ToList();
+                graph.Report.Add($"Support restraints: {supports.Count(n => !string.IsNullOrEmpty(n.Restraints))}/{supports.Count} known. " +
+                    (supports.Count == 0 ? "Supply S and Fix for structural optimization." :
+                    string.Join(", ", supports.Select(n => n.Id + "=" + (n.Restraints ?? "unknown")))));
+                int loadCount = graph.Loads?.Count ?? 0;
+                int knownLoadCount = graph.Loads?.Count(l => l != null && l.HasVector &&
+                    Finite(l.Fx.Value) && Finite(l.Fy.Value) && Finite(l.Fz.Value)) ?? 0;
+                Message = $"{loadCount} load points | {knownLoadCount} known";
+                graph.Report.Add($"External loads: {loadCount} load points; {knownLoadCount} complete force vectors (kN); {loadCount - knownLoadCount} unknown.");
+                if (loadCount == 0)
+                    graph.Report.Add("No original external loads are stored in this graph. Before using Average, connect VGS Extract Form Diagram ExtForceLn to LV (LP is optional for lines). EdgeMag supplies member forces and does not supply external loads.");
+                else if (loadPoints.Count == 0 && loadValues.Count == 0 && previous != null)
+                    graph.Report.Add("External load source: preserved Existing Graph loads because LP and LV were omitted.");
+                if (forces.Count > 0)
+                {
+                    graph.AnalysisState = "current";
+                    graph.AnalysisRevision = graph.Revision;
+                    graph.Report.Add($"imported {forces.Count} signed axial forces (kN); analysis matches graph revision {graph.Revision}");
+                }
+            }
             catch (Exception ex)
             {
                 AddRuntimeMessage(GH_RuntimeMessageLevel.Error, ex.Message);
@@ -136,5 +226,7 @@ namespace StockBridgeGrammar.Components
                 AddRuntimeMessage(GH_RuntimeMessageLevel.Warning,
                     string.Join(" · ", graph.Warnings));
         }
+
+        private static bool Finite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
     }
 }

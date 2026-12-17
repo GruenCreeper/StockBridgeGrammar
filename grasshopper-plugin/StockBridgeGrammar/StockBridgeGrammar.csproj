@@ -11,7 +11,7 @@
     <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
     <Deterministic>true</Deterministic>
     <PathMap>$(MSBuildProjectDirectory)=/StockBridgeGrammar</PathMap>
-    <Version>1.0.0</Version>
+    <Version>1.6.0</Version>
     <Authors>GruenCreeper</Authors>
     <Product>StockBridgeGrammar</Product>
     <Description>Stock-responsive shape grammar for bridge structures in Rhino / Grasshopper. Recognises existing Rhino geometry as a graph, runs material assignment, applies grammar rules.</Description>
@@ -24,6 +24,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <Reference Include="System.Windows.Forms" />
     <!-- Rhino supplies the runtime assemblies; reference them only for compilation. -->
     <PackageReference Include="Grasshopper" Version="8.0.23304.9001">
       <IncludeAssets>compile; build</IncludeAssets>

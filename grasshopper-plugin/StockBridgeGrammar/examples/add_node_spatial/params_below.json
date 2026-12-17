@@ -21,5 +21,6 @@
     1,
     -2
   ],
-  "minHeight": 0.01
+  "minHeight": 0.01,
+  "allowCutting": false
 }

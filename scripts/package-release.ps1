@@ -57,7 +57,7 @@ foreach ($name in @('README.md', '.gitignore', '.gitattributes', 'LICENSE', 'NOT
     }
 }
 Add-PublicTree $source $project 'StockBridgeGrammar/grasshopper-plugin/StockBridgeGrammar' @('.cs', '.csproj', '.md', '.json', '.py')
-Add-PublicTree $source (Join-Path $root 'grasshopper-plugin/tests') 'StockBridgeGrammar/grasshopper-plugin/tests' @('.cs', '.csproj', '.md', '.xml')
+Add-PublicTree $source (Join-Path $root 'grasshopper-plugin/tests') 'StockBridgeGrammar/grasshopper-plugin/tests' @('.cs', '.csproj', '.md', '.xml', '.config')
 Add-PublicTree $source $PSScriptRoot 'StockBridgeGrammar/scripts' @('.ps1')
 
 $install = [Collections.Generic.List[object]]::new()

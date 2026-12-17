@@ -13,6 +13,11 @@
     <Compile Include="../../StockBridgeGrammar/Core/Assigner.cs" Link="Core/Assigner.cs" />
     <Compile Include="../../StockBridgeGrammar/Core/JsonIO.cs" Link="Core/JsonIO.cs" />
     <Compile Include="../../StockBridgeGrammar/Core/StockInventory.cs" Link="Core/StockInventory.cs" />
+    <Compile Include="../../StockBridgeGrammar/Core/StockCutPlanner.cs" Link="Core/StockCutPlanner.cs" />
+    <Compile Include="../../StockBridgeGrammar/Core/StockPositionSearch.cs" Link="Core/StockPositionSearch.cs" />
+    <Compile Include="../../StockBridgeGrammar/Core/ForceSearch.cs" Link="Core/ForceSearch.cs" />
+    <Compile Include="../../StockBridgeGrammar/Core/TrussSolver.cs" Link="Core/TrussSolver.cs" />
+    <Compile Include="../../StockBridgeGrammar/Core/GraphWorkflow.cs" Link="Core/GraphWorkflow.cs" />
     <Compile Include="../../StockBridgeGrammar/Models/*.cs" Link="Models/%(Filename)%(Extension)" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
     <None Include="../../StockBridgeGrammar/examples/add_node_spatial/*.json" Link="examples/add_node_spatial/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />

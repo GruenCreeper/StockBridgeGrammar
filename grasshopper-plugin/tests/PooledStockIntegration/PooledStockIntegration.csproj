@@ -17,6 +17,11 @@
     <Reference Include="GH_IO"><HintPath>$(GrasshopperDir)/GH_IO.dll</HintPath></Reference>
     <Reference Include="RhinoCommon"><HintPath>$(RhinoSystem)/RhinoCommon.dll</HintPath></Reference>
     <Reference Include="Eto"><HintPath>$(RhinoSystem)/Eto.dll</HintPath></Reference>
+    <!-- The component server reads serialized resource icons during full
+         document archive tests; Rhino normally supplies these dependencies. -->
+    <Reference Include="System.Resources.Extensions"><HintPath>$(RhinoSystem)/System.Resources.Extensions.dll</HintPath></Reference>
+    <Reference Include="System.Runtime.CompilerServices.Unsafe"><HintPath>$(RhinoSystem)/System.Runtime.CompilerServices.Unsafe.dll</HintPath></Reference>
+    <Reference Include="System.Memory"><HintPath>$(RhinoSystem)/System.Memory.dll</HintPath></Reference>
     <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
     <Reference Include="System.Drawing" />
     <Reference Include="System.Windows.Forms" />

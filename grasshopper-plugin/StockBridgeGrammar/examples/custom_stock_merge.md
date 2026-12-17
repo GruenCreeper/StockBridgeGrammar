@@ -4,7 +4,7 @@
 
 1. Connect each **Stock Item.J** output to a different input of a Grasshopper Merge component. Stock Item.D is descriptive text and is not a stock input.
 2. Connect Merge to **Stock Inventory Builder.J**.
-3. Connect **Stock Inventory Builder.J** to **Assign Inventory.S**, **Apply Grammar Rule.S**, and any other component using the same inventory.
+3. Connect **Stock Inventory Builder.J** to **Section Check.S**, **Apply Grammar Rule.S**, **Visualize Stock.S**, and Assign Inventory.S when that component is used.
 
 Stock Inventory Builder reads all branches and produces one complete inventory JSON array; Flatten is not required. Its component label shows stock-type and piece counts, T lists the entries, and W reports input problems.
 
@@ -26,7 +26,7 @@ Create three Stock Item components with lengths 1.5, 2, and 3 m and counts 2, 3,
 
 ## 中文要点
 
-每个 **Stock Item.J → Merge → Stock Inventory Builder.J**，再把 Builder.J 接到 **Assign.S 和 Apply.S**。J 是库存数据，D 是说明文字。Builder 和各计算组件都会汇总所有库存分支，无需 Flatten；所有分支代表同一个库存池，独立 Graph 仍分别计算。
+每个 **Stock Item.J → Merge → Stock Inventory Builder.J**，再把 Builder.J 接到 **Check.S、Apply.S 和 Visualize Stock.S**；使用 Assign 时也接其 S。J 是库存数据，D 是说明文字。Builder 和各计算组件都会汇总所有库存分支，无需 Flatten；所有分支代表同一个库存池，独立 Graph 仍分别计算。
 
 重复 ID 会加后缀并提示；合并不会删除相同条目，也不会把不同尺寸合成一种。J 支持单条对象、数组或 `{"items":[...]}`。使用字段模式时清空 J，输入长度列表 L，其他字段采用单一共用值或等长列表。长度须为有限正数，宽、高和数量不能为负；数量 0 不参与分配。字段模式默认宽 0.08 m、高 0.12 m、数量 1。
 

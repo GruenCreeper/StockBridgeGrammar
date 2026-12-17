@@ -5,10 +5,10 @@ title: StockBridgeGrammar
 authors:
   - name: GruenCreeper
     website: "https://github.com/GruenCreeper"
-version: 1.0.0
-date-released: 2026-11-06
+version: 1.6.0
+date-released: 2026-12-17
 repository-code: "https://github.com/GruenCreeper/StockBridgeGrammar"
-url: "https://github.com/GruenCreeper/StockBridgeGrammar/releases/tag/v1.0.0"
+url: "https://github.com/GruenCreeper/StockBridgeGrammar/releases/tag/v1.6.0"
 abstract: "A Rhino 8 and Grasshopper plugin for stock-responsive bridge geometry, material assignment, and shape-grammar transformations."
 keywords:
   - Grasshopper

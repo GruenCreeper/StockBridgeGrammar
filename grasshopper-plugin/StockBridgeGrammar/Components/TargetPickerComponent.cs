@@ -24,8 +24,8 @@ namespace StockBridgeGrammar.Components
                 "or a selected Rhino curve), or a NODE (by_point = a Rhino point " +
                 "snapped to the nearest node, or by_node_id) — node modes feed " +
                 "removeNode / dissolveNodeToDiagonal / uncrossPanel. " +
-                "The Tp output forwards the original Target Point for Apply's " +
-                "spatial addNodeToStock placement; connect Tp separately from T.",
+                "The Tp output forwards the original Target Point to Apply.P for " +
+                "Addnode or Splitedge placement; T supplies an EdgeID or NodeID.",
                 "StockBridge", "0. Helpers")
         {
         }
@@ -49,13 +49,13 @@ namespace StockBridgeGrammar.Components
             p[6].Optional = true;
             p.AddCurveParameter  ("Target Curve",   "C",  "Select ONE Rhino curve/line. With Mode unwired, used when Id is empty; or set Mode = by_curve. Matches member endpoints, with nearest-midpoint fallback.", GH_ParamAccess.item);
             p[7].Optional = true;
-            p.AddPointParameter  ("Target Point",   "Pt", "With Mode unwired, picks the nearest existing NODE when Id and Curve are empty. The original coordinate is always forwarded via Tp for Apply.Tp (for example addNodeToStock).", GH_ParamAccess.item);
+            p.AddPointParameter  ("Target Point",   "Pt", "With Mode unwired, picks the nearest existing NODE when Id and Curve are empty. The original coordinate is forwarded via Tp to Apply.P for Addnode or Splitedge.", GH_ParamAccess.item);
             p[8].Optional = true;
         }
 
         protected override void RegisterOutputParams(GH_OutputParamManager p)
         {
-            p.AddTextParameter("Target ID",       "T",  "The chosen target id.",          GH_ParamAccess.item);
+            p.AddTextParameter("Target ID",       "T",  "Selected member ID for Apply.EdgeID, or node ID for Apply.NodeIDs.",          GH_ParamAccess.item);
             p.AddTextParameter("Target Type",     "TT", "member / node / system.",        GH_ParamAccess.item);
             p.AddTextParameter("Target Summary",  "S",  "Human-readable target summary.", GH_ParamAccess.item);
             p.AddTextParameter("Suggested Rule",  "Sr", "Suggested rule id if the source was a mismatch.", GH_ParamAccess.item);
@@ -63,7 +63,7 @@ namespace StockBridgeGrammar.Components
             // Appended output preserves all existing output indices.
             p.AddPointParameter("Target Point", "Tp",
                 "Original Target Point coordinate, independent of the selected ID. " +
-                "Connect to Apply.Target Point (Tp) to guide addNodeToStock's spatial location.",
+                "Connect to Apply.P to guide the new-node location for Addnode or Splitedge.",
                 GH_ParamAccess.item);
         }
 

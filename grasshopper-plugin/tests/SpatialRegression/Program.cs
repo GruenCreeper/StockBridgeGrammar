@@ -13,6 +13,10 @@ void Test(string name, Action action)
     catch (Exception e) { cases.Add(new { name, passed = false, error = e.Message }); failures.Add(name + ": " + e.Message); Console.WriteLine("FAIL " + name + ": " + e.Message); }
 }
 
+WorkflowGeometryChecks.Run(Test);
+CutStockNodeChecks.Run(Test);
+ForceSearchChecks.Run(Test);
+
 Test("target above selects exact spatial stock intersection", () => {
     var r = Solve(Graph(), Params(1, 1, 4), Stock());
     CheckNode(r, 1, 1, Math.Sqrt(2)); CheckStock(r, Stock());
@@ -105,7 +109,7 @@ Test("minHeight is configurable and still nonzero", () => {
 Test("degree two cannot bypass spatial bracing", () => {
     var p=Params(1,1,3); p["degree"]=2; RefusedUnchanged(Graph(),p,Stock());
 });
-Test("no sphere intersection refuses rather than trimming", () => RefusedUnchanged(Graph(),Params(1,1,3),new(){Piece("short",.5,3)}));
+Test("full-length mode refuses an impossible sphere intersection", () => RefusedUnchanged(Graph(),Params(1,1,3),new(){Piece("short",.5,3)}));
 Test("isolated anchors are committed only after successful solving", () => {
     var g=new BridgeGraph(); var r=Solve(g,Params(1,1,3),Stock());
     Assert(r.Graph.Nodes.Count==4,"expected 3 anchors and 1 new node");
@@ -155,7 +159,7 @@ Test("tilted and translated planes retain full-length spatial solutions", () => 
         BridgeNode Map(BridgeNode n) => new(){Id=n.Id,X=cb*n.X+sb*sa*n.Y+sb*ca*n.Z+17*i,Y=ca*n.Y-sa*n.Z-9*i,Z=-sb*n.X+cb*sa*n.Y+cb*ca*n.Z+4*i};
         var g=Graph(); g.Nodes=g.Nodes.Select(Map).ToList();
         var v=Map(new(){X=.4+.01*i,Y=.8,Z=1.2+.03*i});
-        var p=new JObject{["points"]=Points(g.Nodes),["targetPoint"]=new JArray(v.X,v.Y,v.Z)};
+        var p=new JObject{["points"]=Points(g.Nodes),["targetPoint"]=new JArray(v.X,v.Y,v.Z),["allowCutting"]=false};
         var stock=g.Nodes.Select((n,k)=>Piece("R"+k,Dist(n,v),1)).ToList();
         var r=Solve(g,p,stock); CheckNode(r,v.X,v.Y,v.Z); CheckStock(r,stock);
     }
@@ -205,7 +209,7 @@ Test("same-length pieces from different types remain unique", () => {
 Test("small spatial height on a large span is not classified as planar", () => {
     var g=Graph(); g.Nodes[1].X=100; g.Nodes[2].Y=100;
     var v=new BridgeNode{X=50,Y=50,Z=.02};
-    var p=new JObject{["points"]=Points(g.Nodes),["targetPoint"]=new JArray(v.X,v.Y,v.Z)};
+    var p=new JObject{["points"]=Points(g.Nodes),["targetPoint"]=new JArray(v.X,v.Y,v.Z),["allowCutting"]=false};
     var r=Solve(g,p,new(){Piece("L",Dist(g.Nodes[0],v),3)});
     CheckNode(r,v.X,v.Y,v.Z); Assert(r.Step.Note.Contains("3-D"),"spatial result incorrectly labelled 2-D");
 });
@@ -215,11 +219,12 @@ Test("published JSON examples reproduce both spatial mirror solutions", () => {
     foreach(var entry in new[]{("params_above.json",1), ("params_below.json",-1)}) {
         var graph=JsonIO.DeserializeGraph(File.ReadAllText(Path.Combine(example,"graph.json")));
         var parameters=JObject.Parse(File.ReadAllText(Path.Combine(example,entry.Item1)));
+        parameters["allowCutting"] = false; // This case verifies the exact original-length mode.
         var result=Solve(graph,parameters,stock); CheckNode(result,1,1,entry.Item2*Math.Sqrt(2)); CheckStock(result,stock);
     }
 });
 
-var report=new { suite="StockBridgeGrammar 1.0.0 spatial regression", runtime=Environment.Version.ToString(), passed=cases.Count-failures.Count, failed=failures.Count, cases };
+var report=new { suite="StockBridgeGrammar spatial regression", runtime=Environment.Version.ToString(), passed=cases.Count-failures.Count, failed=failures.Count, cases };
 File.WriteAllText(Path.Combine(AppContext.BaseDirectory,"results.json"),JsonConvert.SerializeObject(report,Formatting.Indented)+Environment.NewLine);
 Console.WriteLine($"{cases.Count-failures.Count}/{cases.Count} passed");
 if(failures.Count>0) { foreach(var failure in failures) Console.Error.WriteLine(failure); Environment.ExitCode=1; }
@@ -232,7 +237,7 @@ static BridgeGraph LongBar()=>new(){Nodes=new(){new(){Id="A"},new(){Id="B",X=6}}
 static StockItem Piece(string id,double length,int count)=>new(){Id=id,Length=length,Count=count,Width=.1,Height=.1};
 static List<StockItem> Stock(int count=3)=>new(){Piece("S2",2,count)};
 static JArray Points(IEnumerable<BridgeNode> nodes)=>new(nodes.Select(n=>new JArray(n.X,n.Y,n.Z)));
-static JObject Params(double x,double y,double z)=>new(){["points"]=Points(Graph().Nodes),["targetPoint"]=new JArray(x,y,z)};
+static JObject Params(double x,double y,double z)=>new(){["points"]=Points(Graph().Nodes),["targetPoint"]=new JArray(x,y,z),["allowCutting"]=false};
 static GrammarRuleResult Solve(BridgeGraph g,JObject p,List<StockItem> stock,string target="") {
     var r=GrammarRules.Apply(g,"addNodeToStock",target,p,stock);
     Assert(r?.Graph!=null,"rule refused: "+string.Join(" | ",r?.Warnings??new())); return r;

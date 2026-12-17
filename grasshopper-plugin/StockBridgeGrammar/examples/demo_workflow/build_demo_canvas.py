@@ -347,6 +347,19 @@ def _available_inputs(comp):
     return ", ".join(names) if names else "(empty)"
 
 
+def _contains_object(objects, candidate):
+    """Compare document objects or wire sources by their instance IDs."""
+    for existing in objects:
+        if existing is candidate:
+            return True
+        try:
+            if str(existing.InstanceGuid) == str(candidate.InstanceGuid):
+                return True
+        except Exception:
+            continue
+    return False
+
+
 def _call_add_source(dst_param, src_param):
     """Invoke IGH_Param.AddSource(src). Try direct call first, then
     reflection (in case pythonnet hides the method on the interface view).
@@ -360,7 +373,13 @@ def _call_add_source(dst_param, src_param):
     except Exception as ex:
         msg = str(ex)
         if ("already has context" in msg) or ("Run Script" in msg):
-            return True, "(re-entry warning suppressed)"
+            try:
+                connected = _contains_object(dst_param.Sources, src_param)
+            except Exception:
+                connected = False
+            if connected:
+                return True, "AddSource reported an error, but the source is connected: " + msg
+            return False, "Connection could not be confirmed: " + msg
         last_err = msg
     # Path 2: reflection
     try:
@@ -381,6 +400,16 @@ def _call_add_source(dst_param, src_param):
     except Exception as ex:
         last_err = str(ex)
     return False, last_err
+
+
+def show_advanced_params(component):
+    try:
+        component.SetAdvancedVisibility(True)
+    except AttributeError:
+        method = component.GetType().GetMethod("SetAdvancedVisibility")
+        if method is None:
+            raise RuntimeError("Install StockBridgeGrammar 1.6.0 before using this example.")
+        method.Invoke(component, System.Array[System.Object]([True]))
 
 
 def wire(src_comp, src_nick, dst_comp, dst_nick, log):
@@ -408,32 +437,7 @@ def wire(src_comp, src_nick, dst_comp, dst_nick, log):
             src_nn, src_nick, dst_nn, dst_nick, note))
 
 
-def _dump_types(created, log):
-    """One-shot diagnostic: tells us exactly what each created object
-    looks like to pythonnet — concrete .NET type + whether _get_params
-    succeeds + how many inputs/outputs we can enumerate."""
-    emit(log, "--- type dump (debug) ---")
-    for key, obj in created.items():
-        if obj is None:
-            emit(log, "  {0}: None".format(key))
-            continue
-        try:
-            tname = obj.GetType().FullName
-        except Exception:
-            tname = "(unknown)"
-        if _is_igh_param_only(obj):
-            emit(log, "  {0}: {1}  [IGH_Param-only]".format(key, tname))
-            continue
-        params = _get_params(obj)
-        if params is None:
-            emit(log, "  {0}: {1}  [Params=None!]".format(key, tname))
-            continue
-        outs = _available_outputs(obj)
-        ins  = _available_inputs(obj)
-        emit(log, "  {0}: {1}".format(key, tname))
-        emit(log, "      ins:  {0}".format(ins))
-        emit(log, "      outs: {0}".format(outs))
-    emit(log, "--- end type dump ---")
+
 
 
 def make_panel(server, text, pivot, log, w=200, h=40):
@@ -498,13 +502,10 @@ def _already_built(doc):
 
 
 def _populate(doc, log):
-    """The actual placement + wiring. Called OUTSIDE the current Solution
-    via ScheduleSolution to avoid the 'Thread already has context Run
-    Script' re-entrance error."""
+    """Place and wire the example, stopping if StockBridge objects exist."""
 
     if _already_built(doc):
-        emit(log, "Demo canvas already contains StockBridge components — "
-                  "skipping (use Undo to clear, then re-run).")
+        emit(log, "StockBridge components already exist. Placement stopped; use a new blank canvas. Existing objects were not changed.")
         return
 
     server = get_server()
@@ -516,22 +517,15 @@ def _populate(doc, log):
     created = {}
 
     def safe_add(obj, key):
-        """AddObject + catch the cosmetic 're-entry' / 'already has context'
-        exception that GH sometimes raises mid-batch. Without this catch
-        a single throw aborts placement AND the wiring step."""
         try:
             doc.AddObject(obj, False)
-            created[key] = obj
-            return True
         except Exception as ex:
-            msg = str(ex)
-            if ("already has context" in msg) or ("Run Script" in msg):
-                # The object IS still added; GH just complains about
-                # re-entry. Treat as success.
-                created[key] = obj
-                return True
-            emit(log, "  ! AddObject failed for {0}: {1}".format(key, msg))
+            emit(log, "  ! AddObject {0}: {1}".format(key, ex))
+        if not _contains_object(doc.Objects, obj):
+            emit(log, "  ! {0} is not present; its wires were skipped.".format(key))
             return False
+        created[key] = obj
+        return True
 
     # --- Standard Curve parameter for Rhino selection.
     obj = instantiate(server, CURVE_PARAM_GUID, POS["curves"], log, "Curve param")
@@ -571,7 +565,7 @@ def _populate(doc, log):
     g = created.get
 
     if g("curves") and g("recognize"):
-        wire(g("curves"), "C", g("recognize"), "C", log)
+        wire(g("curves"), "C", g("recognize"), "EdgeLn", log)
     if g("recognize") and g("assign"):
         wire(g("recognize"), "J", g("assign"), "G", log)
     if g("example_stock") and g("assign"):
@@ -584,17 +578,18 @@ def _populate(doc, log):
     if g("assign") and g("apply"):
         wire(g("assign"), "G", g("apply"), "G", log)
     if g("target_picker") and g("apply"):
-        wire(g("target_picker"), "T", g("apply"), "T", log)
+        wire(g("target_picker"), "T", g("apply"), "EdgeID", log)
     if g("rule_params") and g("apply"):
-        wire(g("rule_params"), "P", g("apply"), "P", log)
+        show_advanced_params(g("apply"))
+        wire(g("rule_params"), "P", g("apply"), "Params", log)
     if g("rule_id_panel") and g("apply"):
-        r_in = find_input(g("apply"), "R")
+        r_in = find_input(g("apply"), "Rule")
         if r_in is not None:
             try:
                 r_in.AddSource(g("rule_id_panel"))
-                emit(log, "  + Panel(splitMemberByStockLength) -> apply.R")
+                emit(log, "  + Panel(splitMemberByStockLength) -> apply.Rule")
             except Exception as ex:
-                emit(log, "  ! panel->apply.R failed: {0}".format(ex))
+                emit(log, "  ! panel->apply.Rule failed: {0}".format(ex))
     if g("rule_id_panel") and g("rule_params"):
         r_in = find_input(g("rule_params"), "R")
         if r_in is not None:
@@ -614,18 +609,13 @@ def _populate(doc, log):
     if g("candidate_select") and g("decode2"):
         wire(g("candidate_select"), "G", g("decode2"), "G", log)
 
-    # Skip explicit NewSolution() — adding objects already schedules a
-    # recompute, and an extra call can re-enter the running solver and
-    # turn the script red even though everything succeeded.
+    # Let Grasshopper schedule recomputation after object insertion.
 
-    emit(log, "Done. Set Run back to False, then delete this script.")
+    emit(log, "Placement pass finished. Check diagnostics and set Run=False.")
 
 
 def main():
-    """Inline placement. The 'Thread already has context Run Script'
-    exception that GH may raise at the very end is COSMETIC — the
-    components are placed correctly. We swallow it so the script does
-    not go red."""
+    """Place the example once requested and report placement errors."""
     log = []
     try:
         run_flag = bool(Run)
@@ -643,22 +633,11 @@ def main():
         emit(log, "Could not find the active Grasshopper document.")
         return "\n".join(log)
 
-    # Dedupe — if a previous run already placed the components, bail.
-    if _already_built(doc):
-        emit(log, "Demo canvas already contains StockBridge components.")
-        emit(log, "Press Ctrl+Z several times to undo before re-running.")
-        return "\n".join(log)
-
     try:
         _populate(doc, log)
     except Exception as ex:
         msg = str(ex)
-        # GH re-entry guard fires when we add objects from within a
-        # Solution — placement still completes, so treat as warning.
-        if "already has context" in msg or "Run Script" in msg:
-            emit(log, "(re-entry warning suppressed — placement OK)")
-        else:
-            emit(log, "Inline placement raised: {0}".format(msg))
+        emit(log, "Placement interrupted: {0}. Inspect the canvas; some objects or wires may already exist.".format(msg))
 
     emit(log, "")
     emit(log, "Toggle Run back to False so this script doesn't re-run.")

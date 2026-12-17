@@ -3,16 +3,15 @@ Create the demonstration truss geometry in Rhino.
 
 Set the Rhino document units to metres and run this file with
 _RunPythonScript. The example is a 12 m-span, 1.6 m-deep Warren-style
-truss with eight bays in the XZ plane (Y = 0).
+truss with eight bays in the XZ plane (Y = 0): 17 nodes and 31 members.
 
-Members are placed on four layers:
+Members are placed on three layers:
     SB_demo_bottom_chord
     SB_demo_top_chord
     SB_demo_diagonals
-    SB_demo_verticals
 
 Select the curves on these layers using a Grasshopper Curve parameter
-(Set Multiple Curves), then connect it to Recognize Structure.C.
+(Set Multiple Curves), then connect it to Recognize Structure.EdgeLn.
 Layer names organise the example and are not interpreted as member roles.
 """
 
@@ -29,7 +28,6 @@ LAYERS = {
     "bottom":   ("SB_demo_bottom_chord", (47, 133, 90)),    # green
     "top":      ("SB_demo_top_chord",    (29, 78, 216)),    # blue
     "diagonal": ("SB_demo_diagonals",    (180, 83, 9)),     # amber
-    "vertical": ("SB_demo_verticals",    (124, 58, 237)),   # violet
 }
 
 
@@ -60,7 +58,6 @@ def main():
     layer_b = LAYERS["bottom"][0]
     layer_t = LAYERS["top"][0]
     layer_d = LAYERS["diagonal"][0]
-    layer_v = LAYERS["vertical"][0]
 
     # Bottom + top chord segments.
     for i in range(BAYS):
@@ -73,13 +70,6 @@ def main():
         add_line(bottom[i], top[i],     layer_d)  # /\
         add_line(top[i],     bottom[i + 1], layer_d)  # /\
 
-    # Pratt-style verticals at every interior bottom node so the demo
-    # includes all four member roles.
-    for i in range(1, BAYS):
-        # Closest top node by X.
-        closest = min(top, key=lambda p: abs(p[0] - bottom[i][0]))
-        add_line(bottom[i], closest, layer_v)
-
     sc.doc.Views.Redraw()
     print("Created demo truss:")
     print("  span     = {0:.2f} m".format(SPAN))
@@ -88,7 +78,7 @@ def main():
     print("  bottom   = {0} segments on {1}".format(BAYS, layer_b))
     print("  top      = {0} segments on {1}".format(BAYS - 1, layer_t))
     print("  diagonal = {0} segments on {1}".format(BAYS * 2, layer_d))
-    print("  vertical = {0} segments on {1}".format(BAYS - 1, layer_v))
+    print("  total    = {0} nodes, {1} members".format(2 * BAYS + 1, 4 * BAYS - 1))
     print("")
     print("Next step:")
     print("  In Grasshopper, drop a Curve parameter, right-click → Set")

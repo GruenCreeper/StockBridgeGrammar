@@ -1,57 +1,51 @@
 # StockBridgeGrammar
 
-StockBridgeGrammar is a Rhino 8 / Grasshopper plugin for stock-responsive bridge geometry. It converts curves into a node-and-member graph, assigns available material, applies shape-grammar rules, and previews the resulting structure. Version **1.0.0** includes **15 components and 19 rules**.
+StockBridgeGrammar is a Rhino 8 / Grasshopper plugin for designing bridges with a finite supply of reclaimed timber. It converts member lines into a graph, matches members to available pieces, and applies shape-grammar rules to change the geometry. You can inspect which part of each piece is used and how much usable length remains.
 
-The workflow supports inventory-aware design exploration. Section checks require supplied member forces and material properties; the plugin does not solve structural equilibrium or certify a design for construction.
+**Version 1.6.0** · Windows · 16 components · 19 rules
 
-Author: [GruenCreeper](https://github.com/GruenCreeper). Download the [v1.0.0 release](https://github.com/GruenCreeper/StockBridgeGrammar/releases/tag/v1.0.0) or browse the [source repository](https://github.com/GruenCreeper/StockBridgeGrammar).
+[Download the plugin](https://github.com/GruenCreeper/StockBridgeGrammar/releases/download/v1.6.0/StockBridgeGrammar-1.6.0-plugin.zip) · [Release notes](https://github.com/GruenCreeper/StockBridgeGrammar/releases/tag/v1.6.0) · [English guide](grasshopper-plugin/StockBridgeGrammar/README_UserGuide_EN.md) · [中文使用说明](grasshopper-plugin/StockBridgeGrammar/使用说明_中文.md)
 
 ## Install
 
-1. Build the plugin as described below, or use `StockBridgeGrammar.gha` from a release package.
-2. Close Rhino. Copy the file to `%APPDATA%\Grasshopper\Libraries\` and keep only one installed copy.
-3. If Windows blocks the downloaded file, open its Properties and select **Unblock**.
-4. Restart Rhino 8 and open Grasshopper. Components appear under **StockBridge**.
+1. Close Rhino and extract the plugin archive.
+2. Copy `StockBridgeGrammar.gha` to `%APPDATA%\Grasshopper\Libraries\`. Keep only one installed copy. If Windows shows **Unblock** in the file properties, select it and click **Apply**.
+3. Start Rhino 8, open Grasshopper and look for the **StockBridge** tab.
 
-The plugin targets .NET Framework 4.8 on Windows. Rhino supplies Grasshopper, RhinoCommon, and Newtonsoft.Json at runtime.
+## Try the triangle example
 
-## Use
+Open an empty Grasshopper definition in a Rhino document set to metres. Paste [build_workflow_canvas.py](grasshopper-plugin/StockBridgeGrammar/examples/workflow/build_workflow_canvas.py) into a Python component with a Boolean input named `Run`. Switch it on once, wait for the components to appear, then switch it off.
 
-Connect curves to **Recognize Structure**, assign stock with **Assign Inventory**, select a rule and target, then pass the graph through **Apply Grammar Rule** and **Decode Graph**. Connect the same stock inventory to each operation that consumes stock. Geometry coordinates and stock lengths must use consistent units; the supplied examples use metres.
+The example starts with three members and two downward loads of 6 kN each. **Addnode** connects a fourth node to the three original nodes. Check for six members and, with **Average** on, three downward loads of 4 kN each. Switch **Average** off to keep both original loads at their original positions.
 
-- [English user guide](grasshopper-plugin/StockBridgeGrammar/README_UserGuide_EN.md)
-- [中文使用说明](grasshopper-plugin/StockBridgeGrammar/使用说明_中文.md)
-- [Examples and wiring](grasshopper-plugin/StockBridgeGrammar/examples/README.md)
-- [Spatial node placement example](grasshopper-plugin/StockBridgeGrammar/examples/add_node_spatial/README.md)
+This example leaves support directions and member forces unspecified. The expected messages are `Stock only` in Apply and `noForce` in Section Check. See the [wiring guide](grasshopper-plugin/StockBridgeGrammar/examples/workflow/README.md) and [other examples](grasshopper-plugin/StockBridgeGrammar/examples/README.md).
 
-## Build
+## Use your own structure
 
-Install a .NET SDK and the .NET Framework 4.8 targeting pack on Windows, then run from the repository root:
+1. Supply member curves at **Recognize.EdgeLn** and any signed axial forces in the same order at **EdgeMag**. Connect **Recognize.J → Section Check.G** and **Section Check.G2 → Apply.G**.
+2. Use the same inventory at **Section Check.S**, **Apply.S** and **Visualize Stock.S**. Select a rule at **Apply.Rule**. For **Addnode**, supply three non-collinear node IDs. For **Splitedge**, supply an edge ID and connection node IDs. Set the search centre and radius at **P** and **Radius**.
+3. Read **Apply.Report** and connect **Apply.G** to **Visualize Diagrams** and **Visualize Stock**. After a change, reanalyse **Edges**, **LoadPts** and **Loads** from the same step. Import the results with the updated graph at **Recognize.G0**.
+
+### How candidate positions are chosen
+
+- **Stock only** ranks feasible positions by the number of occupied pieces, reuse of offcuts, length taken from newly opened pieces and distance to the search centre.
+- **Force first** uses explicit support restraints at **Recognize.S / Fix** and complete external loads at **LP / LV**. A 3D pin-jointed truss model ranks positions by stress and buckling limits, then total axial strain energy. Stock usage and distance break remaining ties.
+
+The position search samples a finite set of candidates. Check the reported utilisation, material properties and support assumptions independently. Allow for saw kerf and defect trimming when preparing stock. The plugin supports design exploration and does not certify a structure for construction.
+
+## Build and test
+
+On Windows, install a .NET SDK and the .NET Framework 4.8 targeting pack. Run these commands from the repository root. The first build needs NuGet access unless the pinned packages are cached.
 
 ```powershell
 dotnet build grasshopper-plugin/StockBridgeGrammar/StockBridgeGrammar.csproj -c Release
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-release.ps1
 ```
 
-The output is `grasshopper-plugin/StockBridgeGrammar/bin/Release/StockBridgeGrammar.gha`. Package versions are specified in the project file. NuGet access is needed when dependencies are not already cached.
+The build produces `grasshopper-plugin/StockBridgeGrammar/bin/Release/StockBridgeGrammar.gha`. Packaging writes the installation archive, source archive and SHA-256 checksums to `release/`. The [test guide](grasshopper-plugin/tests/README.md) lists the five regression suites and the Rhino 8 integration suite.
 
-## Tests
+## Cite this version
 
-See [the test guide](grasshopper-plugin/tests/README.md) for inventory, spatial geometry, and Grasshopper integration checks. Core tests run independently of Rhino; integration tests require a local Rhino 8 installation.
+GruenCreeper (2026). *StockBridgeGrammar* (Version 1.6.0) [Computer software]. [GitHub release](https://github.com/GruenCreeper/StockBridgeGrammar/releases/tag/v1.6.0). See [CITATION.cff](CITATION.cff) for citation metadata.
 
-## Reproduce a result
-
-Keep the plugin version, Rhino version, model units, input geometry, stock inventory, ordered rule applications, targets, and rule parameters with each result. For section checks, also retain the source of the member forces and the material properties. Recompute forces after changing the structure. The supplied example inventories are demonstration inputs, not measured research datasets.
-
-When citing a released version, record its repository URL, release tag, and commit identifier alongside the example or dataset used. A versioned release lets readers identify the code associated with a reported result.
-
-For version 1.0.0: **GruenCreeper (2026). StockBridgeGrammar (version 1.0.0) [Software].** Use the [version-specific source](https://github.com/GruenCreeper/StockBridgeGrammar/tree/v1.0.0) when linking this version from a publication. Citation metadata is provided in [CITATION.cff](CITATION.cff).
-
-## Release packages
-
-After building and running the relevant tests:
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts/package-release.ps1
-```
-
-The script creates a source archive, an installation archive, and SHA-256 checksums in `release/`. Only the listed source, documentation, examples, and test files enter the source archive; installation packages contain the plugin and user documentation.
+For reproducible results, record the plugin version, model units, member geometry, inventory, support restraints, loads, material properties, rule sequence and search settings.

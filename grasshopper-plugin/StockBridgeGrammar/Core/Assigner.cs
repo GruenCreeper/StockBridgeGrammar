@@ -4,15 +4,9 @@ using StockBridgeGrammar.Models;
 
 namespace StockBridgeGrammar.Core
 {
-    // Transparent greedy stock assignment.
-    //
-    //   1. Expand stock by Count to a flat pool.
-    //   2. Sort members longest-first so the hard ones pick first.
-    //   3. For each member, pick the pool entry with length >= memberLen
-    //      and smallest leftover. Mark assigned + record waste.
-    //   4. If nothing fits, mark unresolved (mismatch tooLong).
-    //   5. After all members, scan for tooMuchWaste, angleTooShallow,
-    //      jointTooDense, insufficientInventory, spatialFlatness, sectionMismatch.
+    // Proposed cutting-stock assignment. One physical parent may supply
+    // several non-overlapping member cuts. Prefer reusable offcuts, then use
+    // bounded backtracking when greedy packing cannot fit the full demand.
     //
     // Conceptual model — not an engineering structural check.
     public static class Assigner
@@ -33,97 +27,36 @@ namespace StockBridgeGrammar.Core
             graph = graph ?? new BridgeGraph();
             stock = stock ?? new List<StockItem>();
 
-            // --- expand stock pool ---
-            var pool = new List<StockSlot>();
-            var nextPieceIndex = new Dictionary<string, int>();
-            foreach (var s in stock)
-            {
-                int count = System.Math.Max(0, s.Count);
-                string stockId = string.IsNullOrWhiteSpace(s.Id) ? "stock" : s.Id;
-                int start = nextPieceIndex.TryGetValue(stockId, out var used) ? used : 0;
-                for (int i = 0; i < count; i++)
-                    pool.Add(new StockSlot
-                    {
-                        Item = s,
-                        PieceId = $"{stockId}#{start + i + 1}",
-                        Used = false,
-                    });
-                nextPieceIndex[stockId] = start + count;
-            }
-
-            // --- sort members longest-first ---
-            var ordered = graph.Members
-                .OrderByDescending(m => m.Length)
-                .ToList();
-
+            var plan = StockCutPlanner.Plan(graph.Members, stock);
+            plan.ApplyTo(graph.Members);
+            warnings.AddRange(plan.Warnings);
             var result = new AssignmentResult();
-            double totalMember = 0;
-            double totalMatchedMember = 0;
-            double totalUsed   = 0;
-            foreach (var m in ordered)
+            foreach (var member in graph.Members.OrderByDescending(m => m.Length).ThenBy(m => m.Id, System.StringComparer.Ordinal))
             {
-                totalMember += m.Length;
-                var best = pool
-                    .Where(p => !p.Used && p.Item.Length >= m.Length - 1e-9)
-                    .OrderBy(p => p.Item.Length - m.Length)   // smallest leftover
-                    .ThenByDescending(p => p.Item.Length)
-                    .FirstOrDefault();
-                if (best == null)
+                bool matched = plan.Allocations.TryGetValue(member.Id, out var allocation);
+                member.Status = matched ? "ok" : "unresolved";
+                if (!matched) result.UnresolvedIds.Add(member.Id);
+                result.Assignments.Add(new MemberAssignment
                 {
-                    m.AssignedStockId = null;
-                    m.AssignedStockPieceId = null;
-                    m.Status   = "unresolved";
-                    m.Waste    = null;
-                    result.UnresolvedIds.Add(m.Id);
-                    result.Assignments.Add(new MemberAssignment
-                    {
-                        MemberId        = m.Id,
-                        AssignedStockId = null,
-                        AssignedStockPieceId = null,
-                        MemberLength    = m.Length,
-                        StockLength     = 0,
-                        Waste           = 0,
-                        Status          = "unresolved",
-                    });
-                }
-                else
-                {
-                    best.Used = true;
-                    double waste = best.Item.Length - m.Length;
-                    m.AssignedStockId = best.Item.Id;
-                    m.AssignedStockPieceId = best.PieceId;
-                    m.Status   = "ok";
-                    m.Waste    = waste;
-                    totalUsed += best.Item.Length;
-                    totalMatchedMember += m.Length;
-                    result.Assignments.Add(new MemberAssignment
-                    {
-                        MemberId        = m.Id,
-                        AssignedStockId = best.Item.Id,
-                        AssignedStockPieceId = best.PieceId,
-                        MemberLength    = m.Length,
-                        StockLength     = best.Item.Length,
-                        Waste           = waste,
-                        Status          = "ok",
-                    });
-                }
+                    MemberId = member.Id,
+                    AssignedStockId = matched ? allocation.StockId : null,
+                    AssignedStockPieceId = matched ? allocation.PieceId : null,
+                    AssignedStockStart = matched ? (double?)allocation.Start : null,
+                    MemberLength = member.Length,
+                    StockLength = matched ? allocation.Stock.Length : 0,
+                    Waste = member.Waste ?? 0,
+                    Status = member.Status,
+                });
             }
-
-            int assignedCount = graph.Members.Count - result.UnresolvedIds.Count;
-            int totalCount    = System.Math.Max(1, graph.Members.Count);
-            result.TotalMemberLength = totalMember;
-            result.TotalMatchedMemberLength = totalMatchedMember;
-            result.TotalStockUsed    = totalUsed;
-            // Material efficiency is defined only over matched members and
-            // their assigned stock pieces. Unresolved demand is reflected by
-            // StockFitRate instead of inflating the material-efficiency ratio.
-            result.MaterialUsageRate = totalUsed > 0 ? totalMatchedMember / totalUsed : 0;
-            result.AvgWaste = result.Assignments
-                .Where(a => a.AssignedStockId != null)
-                .Select(a => a.Waste)
-                .DefaultIfEmpty(0).Average();
-            result.StockFitRate = (double)assignedCount / totalCount;
-
+            result.TotalMemberLength = graph.Members.Sum(m => m.Length);
+            result.TotalMatchedMemberLength = plan.Allocations.Values.Sum(a => a.Length);
+            result.TotalStockUsed = plan.TotalStockUsed;
+            result.MaterialUsageRate = result.TotalStockUsed > 0 ? result.TotalMatchedMemberLength / result.TotalStockUsed : 0;
+            // Count each original physical parent only once, even when several
+            // members use disjoint cuts from it.
+            result.AvgWaste = plan.Allocations.Values.GroupBy(a => a.PieceId, System.StringComparer.Ordinal)
+                .Select(g => System.Math.Max(0, g.First().Stock.Length - g.Sum(a => a.Length))).DefaultIfEmpty(0).Average();
+            result.StockFitRate = (double)(graph.Members.Count - result.UnresolvedIds.Count) / System.Math.Max(1, graph.Members.Count);
             // --- mismatch detection ---
             var mismatches = DetectMismatches(graph, stock, result, wasteThreshold);
             return (graph, result, mismatches, warnings);
@@ -172,7 +105,7 @@ namespace StockBridgeGrammar.Core
                         TargetType = "member",
                         Reason     = "insufficientInventory",
                         Severity   = 0.8,
-                        Message    = $"{m.Id}: sufficiently long stock exists, but no unused physical piece remains",
+                        Message    = $"{m.Id}: sufficiently long stock exists, but no remaining continuous stock interval fits the cutting plan",
                         SuggestedRuleIds = new List<string>
                         {
                             "triangulateBay",
@@ -182,8 +115,11 @@ namespace StockBridgeGrammar.Core
                 }
             }
 
-            // tooMuchWaste — assigned single piece with high waste ratio.
-            foreach (var a in assignment.Assignments)
+            // Count a shared parent's final offcut once, rather than warning
+            // separately for every member cut from that same raw piece.
+            foreach (var a in assignment.Assignments.Where(x => x.AssignedStockId != null)
+                .GroupBy(x => x.AssignedStockPieceId ?? x.MemberId)
+                .Select(g => g.OrderByDescending(x => x.MemberLength).First()))
             {
                 if (a.AssignedStockId == null) continue;
                 if (a.StockLength <= 0) continue;
@@ -298,11 +234,5 @@ namespace StockBridgeGrammar.Core
             return ms;
         }
 
-        private class StockSlot
-        {
-            public StockItem Item;
-            public string PieceId;
-            public bool Used;
-        }
     }
 }

@@ -1,47 +1,38 @@
-# StockBridgeGrammar 1.0.0
+# StockBridgeGrammar 1.6.0
 
-A Rhino 8 / Grasshopper plugin for stock-constrained structural geometry. It recognises curves as a node/member graph, assigns available material, applies shape-grammar rules, and previews the result. The plugin provides **15 components and 19 rules**.
-
-Read the [English user guide](README_UserGuide_EN.md), [中文使用说明](使用说明_中文.md), or [examples](examples/README.md).
+A Rhino 8 / Grasshopper plugin for stock-responsive bridge geometry. It recognises structural curves, assigns material stock, applies shape-grammar rules, and displays the resulting geometry and cut allocations. The plugin includes **16 components and 19 rules**.
 
 ## Install
 
-The installation archive includes `StockBridgeGrammar.gha` in its top-level `StockBridgeGrammar` folder. Use that file directly; no build is needed.
+The installation archive contains `StockBridgeGrammar.gha` alongside this README. No compilation is needed.
 
-Close Rhino, copy the `.gha` file to `%APPDATA%\Grasshopper\Libraries\`, unblock it in Windows file properties if necessary, and restart Rhino 8. The components appear in the **StockBridge** tab. Keep only one installed copy.
+1. Close Rhino.
+2. Copy the file to `%APPDATA%\Grasshopper\Libraries\`, keeping only one installed copy.
+3. Unblock the file in Windows Properties if required.
+4. Restart Rhino 8 and open the **StockBridge** tab in Grasshopper.
 
-### Build from source
+## Start a workflow
 
-This step applies only to the source archive or a repository checkout. From the directory containing `StockBridgeGrammar.csproj`, build with a .NET SDK capable of targeting .NET Framework 4.8:
+1. Import curves and any member forces with **Recognize Structure**.
+2. Connect the shared inventory to **Section Check**, **Apply Grammar Rule**, and **Visualize Stock**.
+3. Connect Check.G2 to Apply.G. Choose **Addnode** or **Splitedge**, then supply the target IDs, search point and radius.
+4. Inspect Apply.Report and History; send Apply.G to **Visualize Diagrams** and **Visualize Stock**.
+5. After a change, reanalyse the updated edges and external loads, then import the result with the latest graph connected to Recognize.G0.
+
+With explicit support restraints and complete loads, Addnode and Splitedge compare candidates using a 3D pin-jointed truss model, stress and buckling limits, axial strain energy, and stock usage. Without restraint directions, they compare stock usage only. The guides explain these modes, units, load redistribution, and modelling limits.
+
+- [English user guide](README_UserGuide_EN.md)
+- [中文使用说明](使用说明_中文.md)
+- [Complete wiring and workflow example](examples/workflow/README.md)
+- [Example index](examples/README.md)
+- [Original-length spatial example](examples/add_node_spatial/README.md)
+
+## Build from source
+
+This step applies to the source archive or a repository checkout. On Windows, install a .NET SDK and the .NET Framework 4.8 targeting pack. From the directory containing `StockBridgeGrammar.csproj`, run:
 
 ```powershell
 dotnet build -c Release
 ```
 
-Install the output, `bin/Release/StockBridgeGrammar.gha`, using the steps above.
-
-## Basic workflow
-
-1. Curves → **Recognize Structure.C**.
-2. Recognize.J → **Assign Inventory.G**; stock JSON → **Assign.S and Apply Grammar Rule.S**.
-3. Assign.G → **Apply.G and Target Picker.G**; Assign.M → **Target Picker.M**.
-4. Supply one rule ID to Apply.R. Select a member or node using Target Picker and connect its T output to Apply.T.
-5. Apply.G → **Decode Graph.G**. Read Apply.H/W for the operation record and diagnostics.
-
-For successive edits, pass each updated graph to the next Apply.G. Coordinates and stock lengths must use the same units; the supplied examples use metres.
-
-## Spatial stock-constrained nodes
-
-For `addNodeToStock`, connect **three distinct, non-collinear anchors to Position (Pt)** and a **separate desired location to Target Point (Tp)**. Target Picker.Tp can forward that location; Target Picker.T carries only an ID.
-
-The rule intersects three spheres with radii equal to three available stock-piece lengths and chooses the feasible spatial solution nearest Tp. Each piece is used once at its original length. The minimum distance from the anchor plane is controlled by `minHeight`, default `0.01` m. Insufficient stock or incompatible geometry produces a diagnostic without adding a node.
-
-The [spatial example](examples/add_node_spatial/README.md) supplies three 2 m pieces, three anchors, and two targets with analytically known mirror solutions.
-
-## Rules and checks
-
-Rule Library lists the 19 rule IDs, target types, and parameters. [Parameter examples](examples/rule_params_examples.json) provide JSON values for each rule.
-
-Section Check accepts supplied member forces. Connect **G2/Nr/Nt → Apply.G/R/T** to execute one suggested change, with stock connected to Apply.S. Recompute forces for the changed geometry before the next check. See the [section-check example](examples/section_check_limits.md).
-
-The plugin provides geometry constraints, stock assignment, member checks, and topology diagnostics. It does not solve whole-structure forces or establish overall structural stability. Analyse each resulting structure independently.
+Install `bin/Release/StockBridgeGrammar.gha` using the steps above. NuGet access is needed if the specified dependencies are not already cached. Rhino supplies the runtime assemblies.

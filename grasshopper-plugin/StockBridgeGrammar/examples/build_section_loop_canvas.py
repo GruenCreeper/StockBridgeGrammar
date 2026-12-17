@@ -10,7 +10,7 @@ Connections:
     Example Stock -> Section Check.S and Apply.S
     Member IDs panel -> Section Check.Id
     Forces panel -> Section Check.F
-    Section Check.G2/Nr/Nt -> Apply.G/R/T
+    Section Check.G2/Nr/Nt -> Apply.G/Rule/EdgeID
 
 The manual ID and force panels illustrate external force input. Replace
 their values with forces calculated for the input graph.
@@ -200,12 +200,29 @@ def _addsource_method():
     return _addsource_mi
 
 
+def _contains_object(objects, candidate):
+    """Compare document objects or wire sources by their instance IDs."""
+    for existing in objects:
+        if existing is candidate:
+            return True
+        try:
+            if str(existing.InstanceGuid) == str(candidate.InstanceGuid):
+                return True
+        except Exception:
+            continue
+    return False
+
+
 def _add_source(dst, src):
     try:
         dst.AddSource(src); return True, None
     except Exception as ex:
         msg = str(ex)
-        if "already has context" in msg or "Run Script" in msg: return True, None
+        if "already has context" in msg or "Run Script" in msg:
+            try: connected = _contains_object(dst.Sources, src)
+            except Exception: connected = False
+            if connected: return True, "AddSource reported an error, but the source is connected: " + msg
+            return False, "Connection could not be confirmed: " + msg
         last = msg
     mi = _addsource_method()
     if mi:
@@ -223,7 +240,7 @@ def wire(src_comp, src_nick, dst_comp, dst_nick, log):
     ok, note = _add_source(dst, src)
     emit(log, "  {0} {1}.{2} -> {3}.{4}{5}".format("+" if ok else "!",
         getattr(src_comp,'NickName','?'), src_nick, getattr(dst_comp,'NickName','?'), dst_nick,
-        "" if ok else " : "+str(note)))
+        "" if note is None else " : "+str(note)))
 
 
 def make_panel(server, text, pivot, log, w=150, h=60):
@@ -243,34 +260,35 @@ def make_panel(server, text, pivot, log, w=150, h=60):
     return panel
 
 
-def _clear_previous(doc, log):
+def _has_existing_components(doc, log):
+    """Stop before placement when the canvas contains a listed component type."""
     guids = set(str(g) for g in SB.values())
-    victims = []
-    for o in doc.Objects:
+    for obj in doc.Objects:
         try:
-            if str(o.ComponentGuid) in guids: victims.append(o)
-        except Exception: continue
-    n = 0
-    for o in victims:
-        try: doc.RemoveObject(o.Attributes, False); n += 1
+            present = str(obj.ComponentGuid) in guids
         except Exception:
-            try: doc.RemoveObject(o, False); n += 1
-            except Exception: pass
-    if n: emit(log, "Cleared {0} StockBridge component(s) from a previous run.".format(n))
+            continue
+        if present:
+            emit(log, "StockBridge components already exist. Placement stopped; use a new blank canvas. Existing objects were not changed.")
+            return True
+    return False
 
 
 def _populate(doc, log):
-    _clear_previous(doc, log)
+    if _has_existing_components(doc, log):
+        return
     server = get_server()
     if server is None: emit(log, "No ComponentServer."); return
     made = {}
     def add(obj, key):
         if obj is None: return None
-        made[key] = obj
         try: doc.AddObject(obj, False)
         except Exception as ex:
-            if not ("already has context" in str(ex) or "Run Script" in str(ex)):
-                emit(log, "  ! AddObject {0}: {1} (kept)".format(key, ex))
+            emit(log, "  ! AddObject {0}: {1}".format(key, ex))
+        if not _contains_object(doc.Objects, obj):
+            emit(log, "  ! {0} is not present; its wires were skipped.".format(key))
+            return None
+        made[key] = obj
         return obj
 
     emit(log, "Placing components...")
@@ -278,10 +296,10 @@ def _populate(doc, log):
     if cur is not None:
         try: cur.NickName = "Curves"
         except Exception: pass
-        add(cur, "curves"); emit(log, "  placed Curves")
+        if add(cur, "curves") is not None: emit(log, "  placed Curves")
     for key in ("recognize", "stock", "vgsf", "check", "apply"):
         c = instantiate(server, SB[key], POS[key], log, key)
-        if c is not None: add(c, key); emit(log, "  placed " + key)
+        if c is not None and add(c, key) is not None: emit(log, "  placed " + key)
 
     preset = make_panel(server, "long", POS["preset"], log, 120, 28)
     if preset is not None: add(preset, "preset")
@@ -293,27 +311,22 @@ def _populate(doc, log):
     emit(log, "Wiring...")
     g = made.get
     if g("preset") and g("stock"):
-        di = find_input(g("stock"), "P")
-        if di is not None: _add_source(di, g("preset"))
-    if g("curves") and g("recognize"): wire(g("curves"), "C", g("recognize"), "C", log)
+        wire(g("preset"), "", g("stock"), "P", log)
+    if g("curves") and g("recognize"): wire(g("curves"), "C", g("recognize"), "EdgeLn", log)
     if g("recognize") and g("check"):  wire(g("recognize"), "J", g("check"), "G", log)
     if g("recognize") and g("vgsf"):   wire(g("recognize"), "J", g("vgsf"), "G", log)
     if g("stock") and g("check"):      wire(g("stock"), "J", g("check"), "S", log)
     if g("stock") and g("apply"):      wire(g("stock"), "J", g("apply"), "S", log)
     if g("ids_panel") and g("check"):
-        di = find_input(g("check"), "Id")
-        if di is not None: _add_source(di, g("ids_panel"))
-        emit(log, "  + Panel(ids) -> check.Id")
+        wire(g("ids_panel"), "", g("check"), "Id", log)
     if g("forces_panel") and g("check"):
-        di = find_input(g("check"), "F")
-        if di is not None: _add_source(di, g("forces_panel"))
-        emit(log, "  + Panel(forces) -> check.F")
+        wire(g("forces_panel"), "", g("check"), "F", log)
     if g("check") and g("apply"):
         wire(g("check"), "G2", g("apply"), "G", log)
-        wire(g("check"), "Nr", g("apply"), "R", log)
-        wire(g("check"), "Nt", g("apply"), "T", log)
+        wire(g("check"), "Nr", g("apply"), "Rule", log)
+        wire(g("check"), "Nt", g("apply"), "EdgeID", log)
 
-    emit(log, "Done. Set Run=False, delete this script. Add VGS by hand and wire")
+    emit(log, "Placement pass finished. Check diagnostics and set Run=False. To use VGS, wire")
     emit(log, "  VGS EdgeLn->SBVgsF.Ln, EdgeMag->SBVgsF.Mag, then SBVgsF.Id/F->SBCheck.Id/F.")
     emit(log, "Edit the M0 / 250 panels to matching member IDs and forces (kN, negative=compression).")
     emit(log, "Provide the suggested rule's anchors/target point; recalculate forces after each geometry change.")
@@ -330,9 +343,7 @@ def main():
     if doc is None: emit(log, "No active GH document."); return "\n".join(log)
     try: _populate(doc, log)
     except Exception as ex:
-        if "already has context" in str(ex) or "Run Script" in str(ex):
-            emit(log, "(re-entry warning suppressed — placement OK)")
-        else: emit(log, "placement raised: {0}".format(ex))
+        emit(log, "Placement interrupted: {0}. Inspect the canvas; some objects or wires may already exist.".format(ex))
     return "\n".join(log)
 
 

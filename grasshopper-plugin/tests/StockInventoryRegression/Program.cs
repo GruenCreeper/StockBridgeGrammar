@@ -97,4 +97,115 @@ Check("Merged stock is usable by real assignment with distinct piece IDs", () =>
     Require(result.assignment.UnresolvedIds.Count == 0);
     Require(result.assignment.Assignments.Select(x => x.AssignedStockPieceId).Distinct().Count() == 8);
 });
+BridgeGraph Demand(params double[] lengths)
+{
+    var graph = new BridgeGraph(); double x = 0;
+    graph.Nodes.Add(new BridgeNode { Id = "N0" });
+    for (int i = 0; i < lengths.Length; i++)
+    {
+        x += lengths[i]; graph.Nodes.Add(new BridgeNode { Id = "N" + (i + 1), X = x });
+        graph.Members.Add(new BridgeMember { Id = "M" + i, From = "N" + i, To = "N" + (i + 1), Length = lengths[i] });
+    }
+    return graph;
+}
+List<StockItem> Raw(double length = 4, int count = 1) => new() {
+    new StockItem { Id = "R", Length = length, Count = count, Width = .05, Height = .05 }
+};
+void Conserved(StockCutPlan plan)
+{
+    foreach (var group in plan.Allocations.Values.GroupBy(a => a.PieceId))
+    {
+        var cuts = group.OrderBy(a => a.Start).ToList();
+        Require(cuts[0].Start >= 0 && cuts.Last().End <= cuts[0].Stock.Length + 1e-8);
+        for (int i = 1; i < cuts.Count; i++) Require(cuts[i].Start >= cuts[i-1].End - 1e-8);
+        Require(cuts.Sum(a => a.Length) <= cuts[0].Stock.Length + 1e-8);
+    }
+}
+Check("One four-metre parent supplies 2.5m and 1.2m members with a 0.3m offcut", () => {
+    var graph = Demand(2.5, 1.2); var plan = StockCutPlanner.Plan(graph.Members, Raw());
+    Require(plan.Complete && plan.Allocations.Values.Select(a => a.PieceId).Distinct().Count() == 1);
+    Require(plan.Allocations["M0"].Start == 0 && plan.Allocations["M1"].Start == 2.5);
+    plan.ApplyTo(graph.Members); Conserved(plan);
+    Require(graph.Members.All(m => Math.Abs(m.Waste.Value - .3) < 1e-9));
+    var assigned = Assigner.Assign(Demand(2.5, 1.2), Raw());
+    Require(assigned.assignment.TotalStockUsed == 4 && Math.Abs(assigned.assignment.MaterialUsageRate - .925) < 1e-9 &&
+        Math.Abs(assigned.assignment.AvgWaste - .3) < 1e-9);
+});
+Check("Existing adequate offcuts are preferred over a fresh parent", () => {
+    var graph = Demand(2.5, 1.2); graph.Members[0].AssignedStockId = "R"; graph.Members[0].AssignedStockPieceId = "R#1";
+    var before = JsonIO.Serialize(graph);
+    var plan = StockCutPlanner.Plan(graph.Members, Raw(4, 2), preserveExisting: true);
+    Require(JsonIO.Serialize(graph) == before && plan.Complete);
+    Require(plan.Allocations["M1"].PieceId == "R#1" && plan.Allocations["M1"].Start == 2.5);
+    plan.ApplyTo(graph.Members); Require(graph.Members[0].AssignedStockStart == 0); Conserved(plan);
+});
+Check("Reducing count rebuilds removed piece IDs into a feasible shared cut plan", () => {
+    var graph = Demand(2, 2, 2);
+    for (int i = 0; i < graph.Members.Count; i++) {
+        graph.Members[i].AssignedStockId = "R"; graph.Members[i].AssignedStockPieceId = "R#" + (i + 1);
+    }
+    var plan = StockCutPlanner.Plan(graph.Members, Raw(4, 2), preserveExisting: true);
+    Require(plan.Complete && plan.Repacked && plan.Allocations.Values.All(a => a.PieceId != "R#3"));
+    Require(plan.Allocations.Values.Select(a => a.PieceId).Distinct().Count() == 2); Conserved(plan);
+});
+Check("Bounded backtracking finds a packing missed by longest-first greedy", () => {
+    var graph = Demand(6, 5, 3, 2, 2, 2);
+    var plan = StockCutPlanner.Plan(graph.Members, Raw(10, 2));
+    Require(plan.Complete && !plan.SearchLimitReached && plan.TotalStockUsed == 20); Conserved(plan);
+    Require(plan.Allocations.Values.GroupBy(a => a.PieceId).All(g => g.Sum(a => a.Length) == 10));
+});
+Check("A long member cannot be assembled from several shorter offcuts", () => {
+    var plan = StockCutPlanner.Plan(Demand(4.1).Members, Raw(4, 20));
+    Require(!plan.Complete && plan.Allocations.Count == 0);
+});
+Check("Packing respects per-member material and section eligibility", () => {
+    var stock = Raw(4, 1); stock.Add(new StockItem { Id = "Strong", Length = 4, Count = 1, Width = .1, Height = .1 });
+    var plan = StockCutPlanner.Plan(Demand(3, 1).Members, stock,
+        (member, item) => member.Id != "M0" || item.Width >= .1);
+    Require(plan.Complete && plan.Allocations["M0"].StockId == "Strong" && plan.Allocations["M1"].PieceId == "Strong#1");
+    Conserved(plan);
+});
+Check("Ambiguous duplicate legacy claims and overlapping explicit cuts remain invalid", () => {
+    var graph = Demand(1, 1);
+    foreach (var member in graph.Members) { member.AssignedStockId = "R"; member.AssignedStockPieceId = "R#1"; }
+    var legacy = new StockCutLedger(Raw(), graph.Members);
+    Require(!legacy.Valid && legacy.Issues.Any(i => i.Kind == "legacyDuplicate"));
+    graph.Members[0].AssignedStockStart = 0; graph.Members[1].AssignedStockStart = .5;
+    Require(!new StockCutLedger(Raw(), graph.Members).Valid);
+    graph.Members[1].AssignedStockStart = 1;
+    Require(new StockCutLedger(Raw(), graph.Members).Valid);
+    graph.Members[1].AssignedStockStart = 3.5;
+    Require(!new StockCutLedger(Raw(), graph.Members).Valid);
+});
+Check("Released intervals can be reused without spanning occupied cuts", () => {
+    var graph = Demand(1, 1);
+    for (int i = 0; i < 2; i++) { graph.Members[i].AssignedStockId = "R"; graph.Members[i].AssignedStockPieceId = "R#1"; graph.Members[i].AssignedStockStart = i * 2; }
+    var ledger = new StockCutLedger(Raw(), graph.Members);
+    Require(ledger.TryAllocate("Gap", .8, null, out var cut) && cut.Start == 1 && Math.Abs(cut.SourceLength - 1) < 1e-9);
+    Require(!ledger.TryAllocate("TooLong", 1.5, null, out _));
+    Require(ledger.Release("M1") && ledger.TryAllocate("AfterRelease", 1.5, null, out _));
+});
+Check("Failed incremental batches and speculative candidate plans do not consume material", () => {
+    var ledger = new StockCutLedger(Raw());
+    var requests = Demand(3, 2).Members;
+    var failed = ledger.TryAllocateMany(requests);
+    Require(!failed.Complete && ledger.Allocations.Count == 0);
+    var probe = ledger.PlanAdditional(Demand(2, 2).Members);
+    Require(probe.Complete && ledger.Allocations.Count == 0);
+    Require(ledger.TryAllocateMany(Demand(2, 2).Members).Complete && ledger.Allocations.Count == 2);
+});
+Check("Huge counts remain compact while recorded high-index pieces are reservable", () => {
+    var member = Demand(1).Members[0]; member.AssignedStockId = "R"; member.AssignedStockPieceId = "R#1000000";
+    var ledger = new StockCutLedger(Raw(4, 1000000), new[] { member });
+    Require(ledger.Valid && ledger.FreeSegments.Count < 100);
+    Require(ledger.TryAllocate("Next", 2, null, out var cut) && cut.PieceId == "R#1000000" && cut.Start == 1);
+});
+Check("Legacy null start plus an explicit disjoint cut is valid and normalizes on apply", () => {
+    var graph = Demand(1, 1);
+    foreach (var member in graph.Members) { member.AssignedStockId = "R"; member.AssignedStockPieceId = "R#1"; }
+    graph.Members[1].AssignedStockStart = 1;
+    var plan = StockCutPlanner.Plan(graph.Members, Raw(), preserveExisting: true);
+    Require(plan.Complete); plan.ApplyTo(graph.Members);
+    Require(graph.Members[0].AssignedStockStart == 0 && graph.Members[1].AssignedStockStart == 1);
+});
 Console.WriteLine($"{passed} regression checks passed.");

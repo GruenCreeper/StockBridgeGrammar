@@ -21,6 +21,7 @@
   },
   "mergeSplitChain": {},
   "addNodeToStock": {
+    "allowCutting": true,
     "minHeight": 0.01
   },
   "removeNode": {},

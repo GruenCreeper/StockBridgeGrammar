@@ -18,5 +18,10 @@ namespace StockBridgeGrammar.Models
         // this node. No automatic inference.
         [JsonProperty("isSupport", NullValueHandling = NullValueHandling.Ignore)]
         public bool? IsSupport { get; set; }
+
+        // Explicit locked translations in world axes. A support marker on
+        // its own does not tell the solver which directions are restrained.
+        [JsonProperty("restraints", NullValueHandling = NullValueHandling.Ignore)]
+        public string Restraints { get; set; }
     }
 }

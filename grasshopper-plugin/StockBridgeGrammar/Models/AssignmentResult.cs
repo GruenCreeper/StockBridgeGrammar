@@ -10,6 +10,7 @@ namespace StockBridgeGrammar.Models
         [JsonProperty("memberId")]       public string MemberId       { get; set; }
         [JsonProperty("assignedStockId")] public string AssignedStockId { get; set; }
         [JsonProperty("assignedStockPieceId")] public string AssignedStockPieceId { get; set; }
+        [JsonProperty("assignedStockStart", NullValueHandling = NullValueHandling.Ignore)] public double? AssignedStockStart { get; set; }
         [JsonProperty("memberLength")]   public double MemberLength   { get; set; }
         [JsonProperty("stockLength")]    public double StockLength    { get; set; }
         [JsonProperty("waste")]          public double Waste          { get; set; }
